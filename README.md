@@ -14,6 +14,8 @@ Hermes.
 - **Background notifications** for replies and approvals (Settings → Notifications).
 - **Chats stored on the phone, still encrypted** as received: they open at once and can be read offline. The
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
+- **Files kept encrypted** too: tap a file to open it; long-press for **Save to…** (any folder, Google Drive) or
+  **Share…**. Kept 1 week, 1 month or forever (Settings).
 - Device keys held in the Android Keystore hardware: they sign every call and receive the encryption keys.
 
 **Status:** early development.

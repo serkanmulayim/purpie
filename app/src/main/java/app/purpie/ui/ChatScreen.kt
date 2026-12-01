@@ -79,7 +79,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Mic
@@ -258,7 +258,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
             Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = chat.user, contentColor = chat.onUser,
                 modifier = Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).then(press)) {
                 val file = item.file
-                if (file != null) FileContent(file, onOpenFile)
+                if (file != null) FileContent(file, onOpenFile, onLongPress)
                 else Text(item.text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
@@ -278,7 +278,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
                 Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     val file = item.file
                     when {
-                        file != null -> FileContent(file, onOpenFile)
+                        file != null -> FileContent(file, onOpenFile, onLongPress)
                         item.type == "text" -> AgentText { Markdown(content = item.text) }
                         else -> Text(item.text, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -366,12 +366,13 @@ private fun describePicked(context: android.content.Context, uri: Uri): Picked {
     return Picked(uri, name, size)
 }
 
-/** A file in a bubble: preview or icon, name, size, caption; tap to download it. */
+/** A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileContent(file: FileRef, onOpen: () -> Unit) {
+private fun FileContent(file: FileRef, onOpen: () -> Unit, onLongPress: () -> Unit) {
     val preview = remember(file.thumb) { file.thumb?.let(::decodeThumb) }
     val sending = file.fileId.isEmpty()
-    Column(Modifier.clickable(enabled = !sending, onClick = onOpen).padding(horizontal = 12.dp, vertical = 10.dp),
+    Column(Modifier.combinedClickable(enabled = !sending, onClick = onOpen, onLongClick = onLongPress).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (preview != null) {
@@ -389,10 +390,10 @@ private fun FileContent(file: FileRef, onOpen: () -> Unit) {
             Column(Modifier.widthIn(max = 220.dp)) {
                 Text(if (file.voice) "Voice message" else file.name, style = MaterialTheme.typography.bodyLarge,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(sizeText(file.size) + if (sending) " · sending…" else " · tap to download",
+                Text(sizeText(file.size) + if (sending) " · sending…" else " · tap to open",
                     style = MaterialTheme.typography.labelSmall, color = LocalContentColor.current.copy(alpha = 0.75f))
             }
-            if (!sending) Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(20.dp))
+            if (!sending) Icon(Icons.Filled.OpenInNew, "Open", modifier = Modifier.size(20.dp))
         }
         if (file.caption.isNotBlank()) Text(file.caption, style = MaterialTheme.typography.bodyLarge)
     }

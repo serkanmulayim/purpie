@@ -31,7 +31,7 @@ from outside an app store until that protection is turned off. The phone reaches
 
 - Pair by QR; Home shows the profiles.
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
-- **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to download it.
+- **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to open it; long-press it for **Save to…** and **Share…**.
 - Long-press a chat to rename or delete it.
 - Close Purpie, stop Hermes, open Purpie: the chats still open (stored on the phone).
 - In a long chat, scroll up: older messages load from Hermes.
