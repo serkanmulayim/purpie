@@ -200,9 +200,18 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                     label = { Text(n.toString()) })
             }
         }
+        Note("Keep downloaded files:")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.purpie.data.KeepFiles.entries.forEach { k ->
+                androidx.compose.material3.FilterChip(selected = state.keepFiles == k, onClick = { vm.setKeepFiles(k) },
+                    label = { Text(k.label) })
+            }
+        }
+        Note("Files stay encrypted on the phone, up to ${app.purpie.data.FileStore.MAX_BYTES / (1024 * 1024)} MB in " +
+            "all, and are downloaded again when needed. To keep a copy elsewhere, long-press a file: Save to…")
         OutlinedButton(onClick = { vm.clearCache() }, enabled = !state.busy,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Clear cached chats") }
-        Note("Deletes the chats stored on this phone; they are fetched again from Hermes.")
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Clear cached chats and files") }
+        Note("Deletes the chats and files stored on this phone; they are fetched again from Hermes.")
         TestResult(state)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("Notifications")

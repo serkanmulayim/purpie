@@ -293,6 +293,13 @@ class IzmirApi(
         return fileId to key
     }
 
+    /** Download a file as Izmir stores it (still encrypted), to keep on the phone. */
+    suspend fun downloadSealed(profile: String, fileId: String): ByteArray = withContext(Dispatchers.IO) {
+        val (code, blob) = exchange("GET", "${p(profile)}/files/$fileId", null)
+        if (code !in 200..299) throw ApiException(code, errorText(code, String(blob)))
+        blob
+    }
+
     /** Download and decrypt a file with the key from its message. */
     suspend fun download(profile: String, fileId: String, key: ByteArray): ByteArray = withContext(Dispatchers.IO) {
         val (code, blob) = exchange("GET", "${p(profile)}/files/$fileId", null)

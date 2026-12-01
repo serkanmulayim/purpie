@@ -1,11 +1,8 @@
 package app.purpie
 
 import android.app.Application
-import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
 import app.purpie.data.FileRef
@@ -25,6 +22,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import app.purpie.data.ChatCache
+import android.content.Intent
+import app.purpie.data.KeepFiles
+import app.purpie.data.FileStore
 import app.purpie.data.ConversationUi
 import app.purpie.data.Delivery
 import app.purpie.data.NotifyPrefs
@@ -113,6 +113,7 @@ data class UiState(
     val error: String? = null, // last error to show
     val connectionTest: String? = null, // result of the last "Test connection"
     val cacheLimit: Int = Prefs.DEFAULT_CACHE_LIMIT, // messages kept per chat on the phone
+    val keepFiles: KeepFiles = KeepFiles.WEEK, // how long downloaded files stay on the phone
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
 )
 
@@ -142,19 +143,6 @@ private fun readPicked(app: Application, uri: Uri): Triple<String, String, ByteA
     Triple(name, mime, bytes)
 }.getOrNull()
 
-/** Write a decrypted download to Downloads/Purpie (MediaStore; no storage permission needed). */
-private fun saveToDownloads(app: Application, name: String, mime: String, bytes: ByteArray) {
-    val values = ContentValues().apply {
-        put(MediaStore.Downloads.DISPLAY_NAME, name)
-        put(MediaStore.Downloads.MIME_TYPE, mime)
-        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Purpie")
-    }
-    val resolver = app.contentResolver
-    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        ?: throw IllegalStateException("Could not create the file in Downloads.")
-    resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IllegalStateException("Could not write the file.")
-}
-
 /** Key of one profile's chats in [UiState.chats] and [UiState.typing]. */
 fun chatKey(serverId: String, profile: String) = "$serverId/$profile"
 
@@ -162,6 +150,7 @@ fun chatKey(serverId: String, profile: String) = "$serverId/$profile"
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app) // persisted servers and outbox
     private val cache = ChatCache(app) // chats on the phone, still encrypted (envelopes as received)
+    private val files = FileStore(app) // downloaded files on the phone, still encrypted
     private val loadingOlder = mutableSetOf<String>() // conversations fetching an older page now
     private val _state = MutableStateFlow(UiState()) // backing state
     val state: StateFlow<UiState> = _state // observed by the UI
@@ -184,10 +173,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val notify = prefs.notify()
             val palette = prefs.palette()
             val cacheLimit = prefs.cacheLimit()
+            val keepFiles = prefs.keepFiles()
+            withContext(Dispatchers.IO) { files.clearTemp(); files.prune(keepFiles) }
             if (notify.background && foreground) NotifierService.start(getApplication())
             _state.update { st ->
                 st.copy(loaded = true, servers = saved.map { it.toUi() }, selectedServerId = remembered,
-                    notify = notify, palette = palette, cacheLimit = cacheLimit,
+                    notify = notify, palette = palette, cacheLimit = cacheLimit, keepFiles = keepFiles,
                     screen = if (saved.isEmpty()) Screen.AddServer() else Screen.Home)
             }
             saved.forEach { s -> restoreFromCache(s.id) }
@@ -341,7 +332,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Delete every chat stored on the phone; they are fetched again from Hermes (the latest pages). */
     fun clearCache() = task {
-        withContext(Dispatchers.IO) { cache.clear() }
+        withContext(Dispatchers.IO) { cache.clear(); files.clear() }
         cursors.clear()
         app.purpie.data.AppState.cursors.clear()
         _state.update { it.copy(chats = emptyMap(), olderDone = emptySet(), connectionTest = "✓ Cache cleared") }
@@ -350,7 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Delete what this phone holds for one server: cached chats, sync positions, its notifications. */
     private suspend fun dropServerData(serverId: String) {
-        withContext(Dispatchers.IO) { cache.deleteServer(serverId) }
+        withContext(Dispatchers.IO) { cache.deleteServer(serverId); files.deleteServer(serverId) }
         cursors.keys.removeAll { it.startsWith("$serverId/") }
         app.purpie.data.AppState.cursors.keys.removeAll { it.startsWith("$serverId/") }
         Notifications.clearChats(getApplication())
@@ -618,19 +609,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Download a file of a message, decrypt it on the phone and save it to Downloads/Purpie. */
-    fun downloadFile(serverId: String, profile: String, item: ChatItem) {
+    /** A file's plain bytes: from the encrypted copy on the phone, or downloaded (and kept) first. */
+    private suspend fun fileBytes(serverId: String, profile: String, file: FileRef): ByteArray {
+        val api = apis[serverId] ?: throw IllegalStateException("This Hermes is not paired.")
+        if (file.fileId.isEmpty() || file.key.isEmpty()) throw IllegalStateException("This file is not sent yet.")
+        val key = IzmirCrypto.b64d(file.key)
+        val kept = withContext(Dispatchers.IO) { files.cached(serverId, file.fileId) }
+        if (kept != null) return withContext(Dispatchers.Default) { IzmirCrypto.unsealFile(key, file.fileId, kept) }
+        val blob = api.downloadSealed(profile, file.fileId)
+        val plain = withContext(Dispatchers.Default) { IzmirCrypto.unsealFile(key, file.fileId, blob) } // checked first
+        withContext(Dispatchers.IO) { files.keep(serverId, file.fileId, blob); files.prune(_state.value.keepFiles) }
+        return plain
+    }
+
+    /** Tap on a file: open it in a viewer app through a private, temporary copy (no copy is left elsewhere). */
+    fun openFile(serverId: String, profile: String, item: ChatItem) {
         val file = item.file ?: return
-        val app = getApplication<Application>()
-        val api = apis[serverId]
-        if (api == null || file.fileId.isEmpty() || file.key.isEmpty()) {
-            _state.update { it.copy(error = "This file cannot be downloaded (not sent yet, or the phone is not paired).") }
-            return
-        }
-        Toast.makeText(app, "Downloading ${file.name}", Toast.LENGTH_SHORT).show()
         task {
-            val bytes = api.download(profile, file.fileId, IzmirCrypto.b64d(file.key))
-            withContext(Dispatchers.IO) { saveToDownloads(app, file.name, file.mime, bytes) }
-            Toast.makeText(app, "Saved to Downloads/Purpie: ${file.name}", Toast.LENGTH_SHORT).show()
+            val app = getApplication<Application>()
+            val copy = withContext(Dispatchers.IO) { files.plainCopy(file.name, fileBytes(serverId, profile, file)) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", copy)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                app.startActivity(Intent.createChooser(view, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: android.content.ActivityNotFoundException) {
+                throw IllegalStateException("No app on this phone opens ${file.name}. Long-press it to save it instead.")
+            }
+        }
+    }
+
+    /** "Save to…": write the plain file where the user chose (Downloads, any folder, Google Drive…). */
+    fun saveFileTo(serverId: String, profile: String, item: ChatItem, target: Uri) {
+        val file = item.file ?: return
+        task {
+            val app = getApplication<Application>()
+            val bytes = fileBytes(serverId, profile, file)
+            withContext(Dispatchers.IO) {
+                app.contentResolver.openOutputStream(target)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("Could not write the file there.")
+            }
+            Toast.makeText(app, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** "Share…": hand a private, temporary copy to another app chosen in the share sheet. */
+    fun shareFile(serverId: String, profile: String, item: ChatItem) {
+        val file = item.file ?: return
+        task {
+            val app = getApplication<Application>()
+            val copy = withContext(Dispatchers.IO) { files.plainCopy(file.name, fileBytes(serverId, profile, file)) }
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", copy)
+            val send = Intent(Intent.ACTION_SEND).setType(file.mime).putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            app.startActivity(Intent.createChooser(send, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /** Change how long downloaded files stay on the phone. */
+    fun setKeepFiles(k: KeepFiles) {
+        _state.update { it.copy(keepFiles = k) }
+        viewModelScope.launch {
+            prefs.saveKeepFiles(k)
+            withContext(Dispatchers.IO) { files.prune(k) }
         }
     }
 

@@ -83,6 +83,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.graphics.ImageBitmap
@@ -116,6 +118,12 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
     var sheetFor by remember { mutableStateOf<ChatItem?>(null) } // message whose long-press sheet is open
     var selectFor by remember { mutableStateOf<ChatItem?>(null) } // message shown in "Select text"
     var statsFor by remember { mutableStateOf<ChatItem?>(null) } // message whose statistics sheet is open
+    var saving by remember { mutableStateOf<ChatItem?>(null) } // file message being saved with "Save to…"
+    val saveAs = rememberLauncherForActivityResult(SaveAs()) { uri ->
+        val item = saving
+        if (uri != null && item != null) vm.saveFileTo(serverId, profile, item, uri)
+        saving = null
+    }
     val typing = state.typing[key].orEmpty().contains(conversationId)
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
@@ -176,7 +184,7 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                         CardBubble(item, item.card, enabled = !state.busy) { value -> vm.answerCard(serverId, profile, item, value) }
                     } else {
                         Bubble(item, metricsOf[item.id] != null, onRetry = { vm.retry(serverId, profile, item) },
-                            onInfo = { statsFor = item }, onOpenFile = { vm.downloadFile(serverId, profile, item) }) {
+                            onInfo = { statsFor = item }, onOpenFile = { vm.openFile(serverId, profile, item) }) {
                             sheetFor = item
                         }
                     }
@@ -195,7 +203,9 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
             }
             sheetFor?.let { item ->
                 MessageSheet(item, if (item.fromUser) null else metricsOf[item.id], onSelect = { selectFor = item; sheetFor = null },
-                    onDismiss = { sheetFor = null })
+                    onDismiss = { sheetFor = null },
+                    onSave = item.file?.let { f -> { saving = item; sheetFor = null; saveAs.launch(f.name to f.mime) } },
+                    onShare = item.file?.let { { sheetFor = null; vm.shareFile(serverId, profile, item) } })
             }
             selectFor?.let { item -> SelectTextDialog(item.text) { selectFor = null } }
             statsFor?.let { item -> metricsOf[item.id]?.let { StatsSheet(item, it) { statsFor = null } } }
@@ -478,11 +488,17 @@ private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (
 /** Long-press sheet: copy, select part of the text, and the turn's statistics in plain language. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MessageSheet(item: ChatItem, metrics: Metrics?, onSelect: () -> Unit, onDismiss: () -> Unit) {
+private fun MessageSheet(item: ChatItem, metrics: Metrics?, onSelect: () -> Unit, onDismiss: () -> Unit,
+                         onSave: (() -> Unit)? = null, onShare: (() -> Unit)? = null) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            if (onSave != null) ListItem(headlineContent = { Text("Save to…") },
+                supportingContent = { Text("Downloads, any folder, Google Drive…") },
+                leadingContent = { Icon(Icons.Filled.Save, null) }, modifier = Modifier.clickable(onClick = onSave))
+            if (onShare != null) ListItem(headlineContent = { Text("Share…") },
+                leadingContent = { Icon(Icons.Filled.Share, null) }, modifier = Modifier.clickable(onClick = onShare))
             ListItem(headlineContent = { Text("Copy") },
                 leadingContent = { Icon(Icons.Filled.ContentCopy, null) },
                 modifier = Modifier.clickable {
@@ -538,4 +554,17 @@ private fun SlashSuggestions(input: String, commands: List<Pair<String, String>>
             }
         }
     }
+}
+
+/** The system "save as" screen for one file (name, type): Downloads, any folder, Google Drive and other providers. */
+private class SaveAs : androidx.activity.result.contract.ActivityResultContract<Pair<String, String>, android.net.Uri?>() {
+    /** The save-as request with the file's name and type. */
+    override fun createIntent(context: android.content.Context, input: Pair<String, String>): android.content.Intent =
+        android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(input.second)
+            .putExtra(android.content.Intent.EXTRA_TITLE, input.first)
+
+    /** The chosen place, or null when cancelled. */
+    override fun parseResult(resultCode: Int, intent: android.content.Intent?): android.net.Uri? =
+        if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
 }

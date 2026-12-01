@@ -37,6 +37,7 @@ class Prefs(private val context: Context) {
     private val serversKey = stringPreferencesKey("servers") // JSON list of SavedServer
     private val outboxKey = stringPreferencesKey("outbox") // JSON list of OutboxItem, sealed with the Keystore key
     private val cacheLimitKey = stringPreferencesKey("cache_limit") // messages kept per chat on the phone
+    private val keepFilesKey = stringPreferencesKey("keep_files") // how long downloaded files stay (KeepFiles)
     private val selectedKey = stringPreferencesKey("selected_server") // Hermes shown on Home
     private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
     private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background" flags as 0/1
@@ -104,6 +105,14 @@ class Prefs(private val context: Context) {
     /** Save the messages kept per chat. */
     suspend fun saveCacheLimit(limit: Int) {
         context.store.edit { it[cacheLimitKey] = limit.toString() }
+    }
+
+    /** How long downloaded files stay on the phone. */
+    suspend fun keepFiles(): KeepFiles = KeepFiles.of(context.store.data.first()[keepFilesKey])
+
+    /** Save how long downloaded files stay. */
+    suspend fun saveKeepFiles(k: KeepFiles) {
+        context.store.edit { it[keepFilesKey] = k.name }
     }
 
     companion object {
