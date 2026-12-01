@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+# Kept local on purpose (same as the other repos).
+CLAUDE.md
+
+personal_garbage/

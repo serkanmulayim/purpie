@@ -1,0 +1,285 @@
+package app.purpie.ui
+
+import app.purpie.crypto.IzmirCrypto
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.purpie.AppViewModel
+import app.purpie.BuildConfig
+import app.purpie.Screen
+import app.purpie.UiState
+import app.purpie.data.Address
+import androidx.compose.foundation.layout.width
+import app.purpie.data.ChatPalette
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Switch
+
+/** Screen with a back arrow, a title and scrollable content. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Page(title: String, state: UiState, onBack: (() -> Unit)?, content: @Composable () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(colors = barColors(), title = { Text(title) }, navigationIcon = {
+                onBack?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
+            })
+        },
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState())) {
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            content()
+        }
+    }
+}
+
+/** Section heading. */
+@Composable
+private fun Section(title: String) {
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp))
+}
+
+/** Small explanatory text. */
+@Composable
+private fun Note(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+}
+
+/** Host (Tailscale name or IP) and port fields. */
+@Composable
+private fun AddressFields(host: String, port: String, onHost: (String) -> Unit, onPort: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(host, onHost, label = { Text("Host name or IP") }, placeholder = { Text("my-hermes") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f))
+        OutlinedTextField(port, { onPort(it.filter(Char::isDigit).take(5)) }, label = { Text("Port") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(110.dp))
+    }
+}
+
+/** Result line of "Test connection" / "Save". */
+@Composable
+private fun TestResult(state: UiState) {
+    state.connectionTest?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp, 8.dp))
+    }
+}
+
+/** Pair a Hermes: scan the QR from `hermes izmir pair` (or paste its text); the address is usually inside. */
+@Composable
+fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repairing = state.servers.firstOrNull { it.id == repairId } // pairing an existing entry again
+    var pairing by remember { mutableStateOf("") } // QR content or pasted text
+    var host by remember { mutableStateOf("") } // optional address override
+    var port by remember { mutableStateOf(Address.DEFAULT_PORT.toString()) }
+    var name by remember { mutableStateOf(repairing?.name ?: "") }
+    val parsed = remember(pairing) { runCatching { IzmirCrypto.parsePairing(pairing) } } // what the code says
+    Page(if (repairing != null) "Pair ${repairing.name} again" else "Add a Hermes", state, onBack = if (state.servers.isEmpty()) null else ({ vm.back() })) {
+        Section("1 · On the Hermes machine")
+        Note("Install Izmir, enable it for each profile you want, then show a pairing QR. One QR pairs this phone " +
+            "with every Izmir profile of that Hermes.")
+        Text("hermes plugins install serkanmulayim/izmir\nhermes izmir setup\n" +
+            "hermes gateway restart\nhermes izmir pair",
+            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Section("2 · Pairing code")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = {
+                val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+                com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+                    .addOnSuccessListener { code -> code.rawValue?.let { pairing = it } }
+                    .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Paste the text instead.") }
+            }) { Text("Scan QR code") }
+        }
+        OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("…or paste the pairing text (izmir1.…)") },
+            minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        if (pairing.isNotBlank()) {
+            Note(parsed.fold(
+                onSuccess = { p -> if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below." },
+                onFailure = { e -> "✗ ${e.message}" }))
+        }
+        Section("3 · Address (only if needed)")
+        Note("Leave empty to use the address in the code. Fill in when the code has none, or this phone reaches Hermes " +
+            "another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
+        AddressFields(host, port, onHost = { host = it }, onPort = { port = it })
+        OutlinedTextField(name, { name = it }, label = { Text("Name in this app (optional), e.g. Home") },
+            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = {
+                val target = host.ifBlank { parsed.getOrNull()?.address ?: "" }
+                vm.testConnection(target, port, parsed.getOrNull()?.tlsPin)
+            }) { Text("Test connection") }
+            Button(onClick = { vm.pair(pairing, host, port, name, repairId) },
+                enabled = !state.busy && parsed.isSuccess) { Text("Pair") }
+        }
+        TestResult(state)
+        Note("A code works once and for 5 minutes. Messages, chat names and files are end-to-end encrypted between " +
+            "this phone and Izmir.")
+    }
+}
+
+/** App settings: paired Hermes deployments and About. New user-facing options belong here. */
+@Composable
+fun SettingsScreen(state: UiState, vm: AppViewModel) {
+    val back = (state.screen as? Screen.Settings)?.back ?: Screen.Home
+    Page("Settings", state, onBack = { vm.go(back) }) {
+        Section("Hermes")
+        if (state.servers.isEmpty()) Note("No paired Hermes.")
+        state.servers.forEach { s ->
+            ListItem(headlineContent = { Text(s.name) },
+                supportingContent = { Text("${s.url.removePrefix("https://")} · " +
+                    s.profiles.joinToString { it.name }.ifEmpty { "no profiles" }) },
+                leadingContent = { OnlineDot(s.online) },
+                modifier = Modifier.clickable { vm.go(Screen.ServerSettings(s.id, state.screen)) })
+        }
+        TextButton(onClick = { vm.go(Screen.AddServer()) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text("Add a Hermes")
+        }
+        HorizontalDivider(Modifier.padding(top = 8.dp))
+        Section("Chat colors")
+        ChatPalette.entries.forEach { option -> PaletteRow(option, state.palette == option) { vm.setPalette(option) } }
+        HorizontalDivider(Modifier.padding(top = 8.dp))
+        Section("Notifications")
+        val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { } // Android 13+ asks once
+        NotifyRow("Notify in the background", "Stay connected while Purpie is closed, so replies and approvals " +
+            "arrive at once. Android shows a permanent \"Connected\" notification meanwhile.", state.notify.background) { on ->
+            if (on && android.os.Build.VERSION.SDK_INT >= 33) askPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            vm.setNotify(state.notify.copy(background = on))
+        }
+        if (state.notify.background) {
+            Note("Check for news every: Izmir answers the moment something happens, so this only sets how often the " +
+                "phone wakes when nothing happens. Longer saves battery.")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                app.purpie.data.NotifyPrefs.WAIT_CHOICES.forEach { m ->
+                    androidx.compose.material3.FilterChip(selected = state.notify.waitMinutes == m,
+                        onClick = { vm.setNotify(state.notify.copy(waitMinutes = m)) }, label = { Text("$m min") })
+                }
+            }
+        }
+        NotifyRow("New replies", "Notify when Hermes replies", state.notify.replies) {
+            vm.setNotify(state.notify.copy(replies = it)) }
+        NotifyRow("Approvals and questions", "Notify when Hermes waits for your answer", state.notify.approvals) {
+            vm.setNotify(state.notify.copy(approvals = it)) }
+        HorizontalDivider(Modifier.padding(top = 8.dp))
+        Section("About")
+        Text("Purpie ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
+        Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
+            "This phone's keys stay in the Android Keystore hardware: they sign every request and receive the encryption keys.")
+        Note("Without background notifications, Purpie syncs only while it is open (no background battery use).")
+    }
+}
+
+/** One server: change how it is reached, see this device, or forget it. */
+@Composable
+fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
+    val server = state.servers.firstOrNull { it.id == serverId } ?: return
+    val back = (state.screen as? Screen.ServerSettings)?.back ?: Screen.Home
+    val start = remember(serverId) { Address.parts(server.url) } // current host and port
+    var host by remember(serverId) { mutableStateOf(start.first) }
+    var port by remember(serverId) { mutableStateOf(start.second) }
+    var confirmForget by remember { mutableStateOf(false) }
+    Page(server.name, state, onBack = { vm.go(back) }) {
+        Section("Address")
+        AddressFields(host, port, onHost = { host = it }, onPort = { port = it })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { vm.testConnection(host, port, vm.pinOf(serverId)) }) { Text("Test connection") }
+            Button(onClick = { vm.saveServerConnection(serverId, host, port) }, enabled = !state.busy) { Text("Save") }
+        }
+        TestResult(state)
+        HorizontalDivider(Modifier.padding(top = 16.dp))
+        Section("This phone")
+        Note(if (server.online) "Online." else (server.problem ?: "Connecting…"))
+        Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none running Izmir" } +
+            ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
+        Note("To lock this phone out from the Hermes side: hermes izmir devices, then hermes izmir revoke <id>.")
+        Row(Modifier.padding(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { vm.go(Screen.AddServer(repairId = serverId)) }) { Text("Pair again") }
+            OutlinedButton(onClick = { confirmForget = true }) { Text("Forget this Hermes") }
+        }
+    }
+    if (confirmForget) {
+        AlertDialog(onDismissRequest = { confirmForget = false },
+            title = { Text("Forget ${server.name}?") },
+            text = { Text("Removes it and all its profiles from this phone, with unsent messages. Chats stay on the " +
+                "Hermes machine.") },
+            confirmButton = { TextButton(onClick = { confirmForget = false; vm.forgetServer(serverId) }) { Text("Forget") } },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
+    }
+}
+
+/** One notification choice with a switch (saved now, used once push notifications exist). */
+@Composable
+private fun NotifyRow(title: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(note) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+        modifier = Modifier.clickable { onChange(!checked) })
+}
+
+/** One color design: a mini preview (background, your bubble, Hermes's bubble) and its name. */
+@Composable
+private fun PaletteRow(palette: ChatPalette, selected: Boolean, onPick: () -> Unit) {
+    val c = palette.colors()
+    Row(Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onPick)
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = null)
+        androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            color = c.background, modifier = Modifier.padding(start = 12.dp).size(width = 96.dp, height = 52.dp)) {
+            Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                    color = c.agent, modifier = Modifier.size(width = 56.dp, height = 16.dp)) {}
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        color = c.user, modifier = Modifier.size(width = 48.dp, height = 16.dp)) {}
+                }
+            }
+        }
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(palette.label, style = MaterialTheme.typography.bodyLarge)
+            Text(palette.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

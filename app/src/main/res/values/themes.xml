@@ -1,0 +1,6 @@
+<resources>
+    <!-- Window theme before Compose draws (status bar, splash background). -->
+    <style name="Theme.Purpie" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/brand_dark</item>
+    </style>
+</resources>

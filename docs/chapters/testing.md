@@ -1,0 +1,51 @@
+[← Docs index](../index.md)
+
+# Testing
+
+- [1. Emulator](#1-emulator)
+- [2. Phone](#2-phone)
+- [3. What to try](#3-what-to-try)
+- [4. Troubleshooting](#4-troubleshooting)
+
+Izmir must be set up on the Hermes machine first ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md)).
+
+## 1. Emulator
+
+The emulator can't scan the terminal: paste the pairing text from `hermes izmir pair`, e.g. with
+`adb shell input text '<text>'`.
+
+| Hermes runs | Do | Address, Port in Purpie |
+|---|---|---|
+| on this computer | `adb reverse tcp:8790 tcp:8790` (after each emulator start) | `localhost`, `8790` |
+| on another machine | `ssh -N -L 8791:127.0.0.1:8790 <hermes-machine>`, then `adb reverse tcp:8791 tcp:8791` | `localhost`, `8791` |
+
+## 2. Phone
+
+The phone needs Android 12 or newer. Install with `./gradlew installDebug` (USB or wireless debugging), or copy
+`app/build/outputs/apk/debug/app-debug.apk` to the phone. Some phones (e.g. Samsung Auto Blocker) block installs
+from outside an app store until that protection is turned off. The phone reaches Izmir by one of the
+[routes](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#2-routes).
+
+## 3. What to try
+
+- Pair by QR; Home shows the profiles.
+- Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
+- **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to download it.
+- Long-press a chat to rename or delete it.
+- Stop Hermes, send (stays Sending), start Hermes: it is delivered by itself.
+- Turn on background notifications, leave the app before a reply: it arrives as a notification that opens the chat.
+
+## 4. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "Can't reach …" in the emulator | `adb reverse` was lost after an emulator restart |
+| "Unknown or expired code" | Codes last 5 minutes and work once: run `hermes izmir pair` again |
+| "Could not read the pairing request" | The QR is from another Hermes or an old run: show a new one |
+| "This is not the Izmir you paired with" | The certificate at that address differs from the QR's: check the address, or pair again |
+| "Pair again" on Home | The device was revoked |
+| "The answer was not signed by your Izmir" | Something else answers at that address, or the Izmir was reset: check the address, or pair again |
+| "🔒 This message could not be decrypted" | Changed on the way, or an unknown key: pair again if it repeats |
+| Grey dot | Hermes not reachable; the reason is shown on Home |
+
+[← Docs index](../index.md)

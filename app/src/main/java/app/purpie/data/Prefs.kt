@@ -1,0 +1,96 @@
+package app.purpie.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import app.purpie.net.IzmirApi
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.Serializable
+
+private val Context.store by preferencesDataStore(name = "purpie")
+
+/** A paired Hermes (one Izmir listener, any number of profiles) as saved on this phone. */
+@Serializable
+data class SavedServer(
+    val id: String, // local id
+    val name: String, // name shown in the app (given when pairing)
+    val url: String, // base URL
+    val deviceId: String, // this phone's id on the server
+    val sealedKeys: String, // device key and KEKs (Keyring JSON) sealed with the Keystore key
+    val tlsPin: String, // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
+)
+
+/** A message written while the server could not be reached; sent when it can. */
+@Serializable
+data class OutboxItem(
+    val serverId: String, // target server
+    val profile: String = "default", // target profile on that server
+    val id: String, // message id (idempotency key)
+    val conversationId: String, // conversation
+    val text: String, // message text
+    val createdAt: Double, // epoch seconds
+)
+
+/** Small persisted state: paired servers and the outbox. */
+class Prefs(private val context: Context) {
+    private val serversKey = stringPreferencesKey("servers") // JSON list of SavedServer
+    private val outboxKey = stringPreferencesKey("outbox") // JSON list of OutboxItem
+    private val selectedKey = stringPreferencesKey("selected_server") // Hermes shown on Home
+    private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
+    private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background" flags as 0/1
+    private val waitKey = stringPreferencesKey("notify_wait_minutes") // background wait, minutes
+
+    /** Saved servers. */
+    suspend fun servers(): List<SavedServer> =
+        context.store.data.first()[serversKey]?.let { runCatching { IzmirApi.json.decodeFromString<List<SavedServer>>(it) }.getOrNull() }
+            ?: emptyList()
+
+    /** Replace the saved servers. */
+    suspend fun saveServers(list: List<SavedServer>) {
+        context.store.edit { it[serversKey] = IzmirApi.json.encodeToString(list) }
+    }
+
+    /** The app's color design. */
+    suspend fun palette(): ChatPalette = ChatPalette.of(context.store.data.first()[paletteKey])
+
+    /** Save the app's color design. */
+    suspend fun savePalette(p: ChatPalette) {
+        context.store.edit { it[paletteKey] = p.name }
+    }
+
+    /** Notification choices. */
+    suspend fun notify(): NotifyPrefs {
+        val data = context.store.data.first()
+        val flags = data[notifyKey]?.split(",")?.map { it == "1" } ?: emptyList()
+        val wait = data[waitKey]?.toIntOrNull()?.takeIf { it in NotifyPrefs.WAIT_CHOICES } ?: NotifyPrefs().waitMinutes
+        return NotifyPrefs(flags.getOrElse(0) { true }, flags.getOrElse(1) { true }, flags.getOrElse(2) { false },
+            flags.getOrElse(3) { false }, wait)
+    }
+
+    /** Save notification choices. */
+    suspend fun saveNotify(n: NotifyPrefs) {
+        context.store.edit {
+            it[notifyKey] = listOf(n.replies, n.approvals, n.scheduled, n.background).joinToString(",") { b -> if (b) "1" else "0" }
+            it[waitKey] = n.waitMinutes.toString()
+        }
+    }
+
+    /** The Hermes last selected on Home. */
+    suspend fun selectedServer(): String? = context.store.data.first()[selectedKey]
+
+    /** Remember the Hermes selected on Home (null forgets it). */
+    suspend fun saveSelectedServer(id: String?) {
+        context.store.edit { if (id == null) it.remove(selectedKey) else it[selectedKey] = id }
+    }
+
+    /** Messages waiting to be sent. */
+    suspend fun outbox(): List<OutboxItem> =
+        context.store.data.first()[outboxKey]?.let { runCatching { IzmirApi.json.decodeFromString<List<OutboxItem>>(it) }.getOrNull() }
+            ?: emptyList()
+
+    /** Replace the outbox. */
+    suspend fun saveOutbox(list: List<OutboxItem>) {
+        context.store.edit { it[outboxKey] = IzmirApi.json.encodeToString(list) }
+    }
+}

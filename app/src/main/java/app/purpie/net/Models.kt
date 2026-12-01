@@ -1,0 +1,129 @@
+package app.purpie.net
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+// Wire types of the Izmir protocol (izmir repo: docs/chapters/api.md). Message bodies and titles arrive
+// sealed; IzmirApi opens them before these types are decoded, so here they are plain.
+
+/** Protocols an Izmir serves. */
+@Serializable
+data class ProtocolRange(
+    val min: Int = 0, // oldest protocol it still serves
+    val max: Int = 0, // newest protocol it speaks
+    val deprecated: List<Int> = emptyList(), // served, but apps should update
+)
+
+/** GET /v1/health. */
+@Serializable
+data class Health(
+    val server: String = "", // "izmir"
+    val version: String = "", // Izmir's version, e.g. 0.1.0
+    val protocol: ProtocolRange = ProtocolRange(), // protocols it serves
+)
+
+/** A Hermes profile served by Izmir. */
+@Serializable
+data class ProfileOut(
+    val id: String, // id in URLs ("default" for the main profile)
+    val name: String, // shown in the app
+)
+
+/** GET /v1/profiles. */
+@Serializable
+data class ProfilesOut(
+    val profiles: List<ProfileOut>, // profiles served right now
+)
+
+/** One slash command. */
+@Serializable
+data class Command(
+    val name: String, // without the slash
+    val description: String = "", // one line
+    val args: String = "", // argument hint
+)
+
+/** GET /v1/p/{profile}/commands. */
+@Serializable
+data class CommandsOut(
+    val commands: List<Command> = emptyList(), // slash commands for autocomplete
+)
+
+/** One conversation. */
+@Serializable
+data class ConversationOut(
+    val id: String, // conversation id
+    val title: String, // first characters of the first message, or the name given (opened by IzmirApi)
+    val created: Double, // epoch seconds
+    val updated: Double, // epoch seconds of the last activity
+)
+
+/** A stored message. */
+@Serializable
+data class MessageOut(
+    val id: String, // message id
+    @SerialName("conversation_id") val conversationId: String, // conversation
+    val sender: String, // "user" or "agent"
+    val type: String, // text | file | metrics
+    val body: JsonObject, // type-specific fields (opened by IzmirApi from the sealed "enc")
+    val status: String, // sent | delivered | failed
+    val created: Double, // epoch seconds
+)
+
+/** POST /v1/messages response. */
+@Serializable
+data class SendOut(
+    val message: MessageOut, // the stored message
+)
+
+/** One sync event; [data] is a message, a status change or a conversation. */
+@Serializable
+data class Event(
+    val seq: Long, // event number
+    val kind: String, // message | status | conversation
+    val data: JsonObject, // kind-specific
+)
+
+/** GET /v1/sync. */
+@Serializable
+data class SyncOut(
+    val events: List<Event>, // new events, oldest first
+    val cursor: Long, // pass back as the next cursor
+    val more: Boolean = false, // true = call again immediately
+    val typing: List<String> = emptyList(), // conversations where Hermes is typing
+)
+
+/** POST /v1/cards/{id}/answer request. */
+@Serializable
+data class CardAnswerIn(
+    val value: String, // an option value, or "other"
+)
+
+/** POST /v1/cards/{id}/answer response. */
+@Serializable
+data class CardAnswerOut(
+    val message: MessageOut, // the card after the answer
+)
+
+/** Status change event data. */
+@Serializable
+data class StatusChange(
+    @SerialName("message_id") val messageId: String, // message
+    @SerialName("conversation_id") val conversationId: String, // its conversation
+    val status: String, // new status
+)
+
+/** Error body. */
+@Serializable
+data class ErrorOut(
+    val error: ErrorDetail, // what went wrong
+)
+
+/** Error detail. */
+@Serializable
+data class ErrorDetail(
+    val code: String, // machine code
+    val message: String, // human text
+)
+

@@ -1,0 +1,37 @@
+# Purpie
+
+<img src="docs/logo.png" alt="Purpie logo" width="160">
+
+Android app for chatting with your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) through the
+[Izmir](https://github.com/serkanmulayim/izmir) plugin. There is no Purpie server: the app talks directly to your
+Hermes.
+
+- **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over pinned HTTPS.
+- **QR pairing** from `hermes izmir pair`; one QR covers every profile of that Hermes.
+- **Several Hermes deployments** and their **profiles**, each with its own chats.
+- **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
+  sending, per-reply statistics.
+- **Background notifications** for replies and approvals (Settings → Notifications).
+- Device keys held in the Android Keystore hardware: they sign every call and receive the encryption keys.
+
+**Status:** early development.
+
+## Get started
+
+1. On the Hermes machine, set up Izmir: [Izmir install](https://github.com/serkanmulayim/izmir#install).
+2. In Purpie: **Add a Hermes** → **Scan QR code** (or paste the pairing text) → **Pair**.
+
+The phone must reach Izmir's address (same network, Tailscale or an SSH tunnel). Emulator and phone details:
+[testing](docs/chapters/testing.md).
+
+## Build
+
+Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 17.
+
+```
+./gradlew testDebugUnitTest installDebug
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

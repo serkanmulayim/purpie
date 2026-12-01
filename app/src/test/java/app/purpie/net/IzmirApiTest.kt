@@ -1,0 +1,221 @@
+package app.purpie.net
+
+import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.SoftwareDeviceKeys
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** The Izmir client against a fake encrypting server: pairing, request signing, opening, key rotation. */
+class IzmirApiTest {
+    private val server = MockWebServer() // fake Izmir server
+    private val static = IzmirCrypto.newEcKey() // the fake server's pairing key
+    private val keks = linkedMapOf("k1" to IzmirCrypto.newKey()) // the fake server's KEKs
+    private var agreePublic = ByteArray(0) // the phone's key-agreement key, from pairing
+    private var signPublic = ByteArray(0) // the phone's signing key, from pairing
+    private val seen = mutableListOf<RecordedRequest>() // requests, in order
+    private var skewSeconds = 0L // the fake server's clock minus the real one
+    private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
+
+    /** Start the fake server. */
+    @Before
+    fun start() = server.start()
+
+    /** Stop the fake server. */
+    @After
+    fun stop() = server.close()
+
+    /** Base URL without the trailing slash. */
+    private fun base() = server.url("/").toString().trimEnd('/')
+
+    /** JSON response. */
+    private fun ok(body: String) = MockResponse.Builder().code(200).body(body).build()
+
+    /** Every KEK locked to device d1's key-agreement key with a one-time key, as /v1/keys and pairing return them. */
+    private fun wrappedKeys(): JsonObject {
+        val eph = IzmirCrypto.newEcKey()
+        val wrap = IzmirCrypto.kekWrapKey(IzmirCrypto.ecdh(eph.private, IzmirCrypto.loadPublic(agreePublic)))
+        return buildJsonObject {
+            put("current", keks.keys.last())
+            put("epk", IzmirCrypto.b64e(IzmirCrypto.publicBytes(eph.public)))
+            put("keys", buildJsonArray {
+                keks.forEach { (id, k) ->
+                    add(buildJsonObject {
+                        put("id", id)
+                        put("key", IzmirCrypto.b64e(IzmirCrypto.seal(wrap, k, IzmirCrypto.deviceKekAad(id, "d1"))))
+                    })
+                }
+            })
+        }
+    }
+
+    /** An answer signature made with the fake server's pairing key. */
+    private fun serverSign(text: String): String = IzmirCrypto.b64e(java.security.Signature.getInstance("SHA256withECDSA")
+        .apply { initSign(static.private); update(text.toByteArray()) }.sign())
+
+    /** The server side of the pairing handshake (as Izmir does it). */
+    private fun pairAnswer(request: RecordedRequest): MockResponse {
+        val req = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
+        val epk = req["epk"]!!.jsonPrimitive.content
+        val app = IzmirCrypto.loadPublic(IzmirCrypto.b64d(epk))
+        val es = IzmirCrypto.ecdh(static.private, app)
+        val inner = Json.parseToJsonElement(String(IzmirCrypto.unseal(IzmirCrypto.pairReqKey(es),
+            IzmirCrypto.b64d(req["box"]!!.jsonPrimitive.content), IzmirCrypto.pairReqAad(epk)))).jsonObject
+        if (inner["code"]!!.jsonPrimitive.content != "ABCD-EFGH") {
+            return MockResponse.Builder().code(403)
+                .body("""{"error":{"code":"bad_code","message":"Unknown or expired code."}}""").build()
+        }
+        agreePublic = IzmirCrypto.b64d(inner["agree_key"]!!.jsonPrimitive.content)
+        signPublic = IzmirCrypto.b64d(inner["sign_key"]!!.jsonPrimitive.content)
+        val eph = IzmirCrypto.newEcKey()
+        val serverEpk = IzmirCrypto.b64e(IzmirCrypto.publicBytes(eph.public))
+        val respKey = IzmirCrypto.pairRespKey(es, IzmirCrypto.ecdh(eph.private, app))
+        val payload = JsonObject(wrappedKeys() + buildJsonObject { put("device_id", "d1") })
+        val box = IzmirCrypto.seal(respKey, payload.toString().toByteArray(), IzmirCrypto.pairRespAad(epk, serverEpk))
+        return ok(buildJsonObject { put("epk", serverEpk); put("box", IzmirCrypto.b64e(box)) }.toString())
+    }
+
+    /** A sync answer: a Hermes message sealed with the newest KEK and a conversation with a sealed title. */
+    private fun syncAnswer(): String {
+        val (kid, kek) = keks.entries.last().toPair()
+        val msg = IzmirCrypto.sealEnvelope(kid, kek, """{"text":"Merhaba"}""".toByteArray()) {
+            IzmirCrypto.msgAad("c1", "m1", "agent", "text", it)
+        }
+        val title = IzmirCrypto.sealEnvelope(kid, kek, "Home".toByteArray()) { IzmirCrypto.titleAad("c1", it) }
+        return buildJsonObject {
+            put("events", buildJsonArray {
+                add(buildJsonObject {
+                    put("seq", 1); put("kind", "conversation")
+                    put("data", buildJsonObject { put("id", "c1"); put("title", title); put("created", 1.0); put("updated", 2.0) })
+                })
+                add(buildJsonObject {
+                    put("seq", 2); put("kind", "message")
+                    put("data", buildJsonObject {
+                        put("id", "m1"); put("conversation_id", "c1"); put("sender", "agent"); put("type", "text")
+                        put("enc", msg); put("status", "sent"); put("created", 2.0)
+                    })
+                })
+            })
+            put("cursor", 2); put("typing", buildJsonArray { add(JsonPrimitive("c1")) }); put("new_field", 1)
+        }.toString()
+    }
+
+    /** A signed call as Izmir handles it: check the device's signature and clock, then sign the answer. */
+    private fun signedAnswer(request: RecordedRequest): MockResponse {
+        val h = request.headers
+        val nonce = h["X-Izmir-Nonce"] ?: ""
+        val target = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
+        val body = request.body?.toByteArray() ?: ByteArray(0)
+        val text = IzmirCrypto.requestString(request.method, target, h["X-Izmir-Time"] ?: "", nonce, body)
+        if (h["X-Izmir-Device"] != "d1" || !IzmirCrypto.ecdsaOk(signPublic, text, h["X-Izmir-Signature"] ?: "")) {
+            return MockResponse.Builder().code(401).body("""{"error":{"code":"bad_signature","message":"x"}}""").build()
+        }
+        val now = System.currentTimeMillis() / 1000 + skewSeconds
+        val (code, answer) = when {
+            kotlin.math.abs(now - h["X-Izmir-Time"]!!.toLong()) > 300 ->
+                401 to """{"error":{"code":"bad_time","message":"clock"},"server_time":$now}"""
+            request.url.encodedPath == "/v1/keys" -> 200 to wrappedKeys().toString()
+            request.url.encodedPath == "/v1/profiles" -> 200 to """{"profiles":[{"id":"default","name":"Home"}]}"""
+            request.url.encodedPath == "/v1/p/default/sync" -> 200 to syncAnswer()
+            else -> 404 to """{"error":{"code":"not_found","message":"x"}}"""
+        }
+        val signature = if (forgeNext) "forged".also { forgeNext = false }
+        else serverSign(IzmirCrypto.responseString(nonce, code, answer.toByteArray()))
+        return MockResponse.Builder().code(code).body(answer).addHeader("X-Izmir-Signature", signature).build()
+    }
+
+    /** Route the fake server's requests. */
+    private fun serve() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                seen += request
+                return if (request.url.encodedPath == "/v1/pair") pairAnswer(request) else signedAnswer(request)
+            }
+        }
+    }
+
+    /** Pairing runs the handshake; sync opens bodies and titles; a rotated KEK is fetched automatically. */
+    @Test
+    fun pairSyncAndKeyRotation() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val device = SoftwareDeviceKeys()
+        val paired = IzmirApi(base(), null).pair(text, "Pixel", device)
+        assertEquals("d1", paired.deviceId)
+        assertEquals("k1", paired.keyring.current)
+        assertTrue("only public keys are sent", agreePublic.contentEquals(device.agreePublic))
+        assertEquals(null, seen[0].headers["X-Izmir-Signature"]) // pairing is not signed
+        assertTrue("code must not travel in clear", !seen[0].body!!.utf8().contains("ABCD"))
+
+        var saved = 0
+        val api = IzmirApi(base(), paired.keyring, onKeysChanged = { saved++ })
+        keks["k2"] = IzmirCrypto.newKey() // rotation on the server after pairing
+        assertEquals("Home", api.profiles().single().name)
+        val out = api.sync("default", 0, 0)
+        assertEquals(listOf("/v1/pair", "/v1/profiles", "/v1/p/default/sync", "/v1/keys"), seen.map { it.url.encodedPath })
+        assertEquals("d1", seen[1].headers["X-Izmir-Device"])
+        assertEquals(1, saved)
+        assertEquals("k2", paired.keyring.current)
+        val message = out.events.single { it.kind == "message" }.data
+        assertEquals("Merhaba", message["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("Home", out.events.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
+        assertEquals(listOf("c1"), out.typing)
+    }
+
+    /** An answer without Izmir's signature is refused; a phone clock far off is corrected once. */
+    @Test
+    fun answersMustBeSignedAndClockIsCorrected() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
+        forgeNext = true
+        val forged = assertThrows(java.io.IOException::class.java) {
+            kotlinx.coroutines.runBlocking { api.sync("default", 0, 0) }
+        }
+        assertTrue(forged !is ApiException && forged.message!!.contains("not signed"))
+        skewSeconds = 3600 // the phone's clock is an hour behind Izmir's
+        assertEquals(2L, api.sync("default", 0, 0).cursor)
+        val (refused, retried) = seen.takeLast(2).map { it.headers["X-Izmir-Time"]!!.toLong() }
+        assertTrue("retried with Izmir's clock", retried - refused in 3590L..3610L)
+    }
+
+    /** A wrong code gives the server's message; a bare 401 gets a plain explanation. */
+    @Test
+    fun errorsAreReadable() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ZZZZ-ZZZZ", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val bad = assertThrows(ApiException::class.java) { kotlinx.coroutines.runBlocking { IzmirApi(base(), null).pair(text, "p", SoftwareDeviceKeys()) } }
+        assertEquals(403, bad.code)
+        assertEquals("Unknown or expired code.", bad.message)
+        assertTrue(IzmirApi.errorText(401, "").contains("not paired"))
+    }
+
+    /** Health refuses a server that is not Izmir. */
+    @Test
+    fun healthChecksTheServerKind() = runTest {
+        server.enqueue(ok("""{"server":"other"}"""))
+        assertThrows(java.io.IOException::class.java) { kotlinx.coroutines.runBlocking { IzmirApi(base(), null).health() } }
+        server.enqueue(ok("""{"server":"izmir","version":"0.1.0","protocol":{"min":2,"max":3}}"""))
+        val old = assertThrows(java.io.IOException::class.java) { kotlinx.coroutines.runBlocking { IzmirApi(base(), null).health() } }
+        assertTrue(old.message!!.contains("Update Purpie"))
+        server.enqueue(ok("""{"server":"izmir","version":"0.1.0","protocol":{"min":1,"max":1}}"""))
+        assertEquals(Compat.OK, IzmirApi(base(), null).health().second)
+        assertEquals("1", server.takeRequest().let { server.takeRequest() }.let { server.takeRequest() }.headers["X-Izmir-Protocol"])
+    }
+}

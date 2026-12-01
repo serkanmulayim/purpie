@@ -1,0 +1,364 @@
+package app.purpie.net
+
+import app.purpie.crypto.CryptoException
+import app.purpie.crypto.DeviceKeys
+import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.Keyring
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.long
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** Whether this app and an Izmir can talk, from its /v1/health. */
+enum class Compat(val notice: String?) {
+    OK(null), // fine
+    DEPRECATED("This Izmir will stop supporting this app soon. Update Purpie."), // works for now
+    APP_OUTDATED("This app is too old for this Izmir. Update Purpie."), // cannot talk
+    SERVER_OUTDATED("This Izmir is too old for this app. Update Izmir on the Hermes machine: " +
+        "hermes plugins update izmir, then hermes gateway restart."); // cannot talk
+
+    /** True when the app and Izmir cannot talk at all. */
+    val blocking: Boolean get() = this == APP_OUTDATED || this == SERVER_OUTDATED
+
+    companion object {
+        /** Compare this app's protocol with what an Izmir serves. */
+        fun of(range: ProtocolRange, app: Int = IzmirApi.PROTOCOL): Compat = when {
+            app > range.max -> SERVER_OUTDATED
+            app < range.min -> APP_OUTDATED
+            app in range.deprecated -> DEPRECATED
+            else -> OK
+        }
+    }
+}
+
+/** Trusts only the certificate whose SHA-256 (of its DER bytes) is [pin]. */
+class PinnedTrust(private val pin: ByteArray) : javax.net.ssl.X509TrustManager {
+    /** Check the server's certificate against the pin. */
+    override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
+        val leaf = chain.firstOrNull() ?: throw java.security.cert.CertificateException("No certificate.")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+        if (!java.security.MessageDigest.isEqual(digest, pin)) {
+            throw java.security.cert.CertificateException("This is not the Izmir you paired with (certificate differs).")
+        }
+    }
+
+    /** Apps never present client certificates. */
+    override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) =
+        throw java.security.cert.CertificateException("Not used.")
+
+    /** No certificate authorities. */
+    override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+}
+
+/** Non-2xx answer from an Izmir server; [message] is the server's explanation when it gave one. */
+class ApiException(val code: Int, message: String) : IOException(message)
+
+/** Result of pairing: this phone's id and its keys. */
+class PairResult(
+    val deviceId: String, // this phone's id on the server
+    val keyring: Keyring, // device keys, Izmir's key and the KEKs
+)
+
+/**
+ * Client for one paired Hermes (all its profiles). Every call after pairing is signed with this phone's signing key
+ * (in the Android Keystore), and every answer must carry Izmir's signature for that call, made with the pairing
+ * key from the QR (otherwise it is treated as a network error).
+ *
+ * Encryption happens here: message bodies, titles and files leave sealed and arrive opened, so the rest of the
+ * app sees plain [MessageOut.body] and [ConversationOut.title]. [onKeysChanged] runs after new KEKs arrived.
+ */
+class IzmirApi(
+    private val baseUrl: String, // server base URL, no trailing slash
+    private val keyring: Keyring? = null, // this phone's keys; null before pairing (calls are then unsigned)
+    private val onKeysChanged: () -> Unit = {}, // persist the keyring after a rotation
+    private val http: OkHttpClient = shared, // HTTP client (tests pass their own)
+) {
+    companion object {
+        /** The Izmir protocol this app speaks (sent on every call as X-Izmir-Protocol). */
+        const val PROTOCOL = 1
+
+        /** Lenient JSON shared by the client and payload parsing. */
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+
+        private val jsonType = "application/json".toMediaType() // request content type
+        private val unsigned = setOf("/v1/health", "/v1/pair") // the only calls without request signing
+        private val clockOffsets = ConcurrentHashMap<String, Long>() // base URL → Izmir's clock minus the phone's (s)
+
+        /** Base client; read timeout above the 25 s long-poll. Servers get a pinned copy ([pinned]). */
+        val shared: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
+
+        /**
+         * A client that trusts exactly one certificate: the one whose SHA-256 is [pin] (from the pairing QR).
+         * Izmir's certificate is self-signed, so no certificate authority and no host name are checked.
+         */
+        fun pinned(pin: ByteArray, readTimeoutSeconds: Long = 40): OkHttpClient {
+            val trust = PinnedTrust(pin)
+            val context = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+            return shared.newBuilder().sslSocketFactory(context.socketFactory, trust)
+                .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS) // above the longest sync wait
+                .hostnameVerifier { _, _ -> true } // the pinned certificate already proves the server
+                .build()
+        }
+
+        /** Body text of an error response as a readable sentence. */
+        internal fun errorText(code: Int, text: String): String =
+            runCatching { json.decodeFromString<ErrorOut>(text).error.message }.getOrNull()
+                ?: when (code) {
+                    401 -> "This device is not paired (or was revoked). Pair it again."
+                    404 -> "Not found (wrong address, or that profile no longer runs Izmir)."
+                    else -> "Server answered HTTP $code."
+                }
+    }
+
+    /** Execute a request; returns the body text or throws [ApiException]. */
+    private suspend fun call(method: String, path: String, body: RequestBody? = null): String =
+        withContext(Dispatchers.IO) {
+            val (code, bytes) = exchange(method, path, body)
+            val text = String(bytes)
+            if (code !in 200..299) throw ApiException(code, errorText(code, text))
+            text
+        }
+
+    /**
+     * Send one request, signed when paired, and return (HTTP status, body). Throws [IOException] when a signed
+     * call's answer is not signed by this Izmir. A "bad_time" refusal (phone clock off by over 5 minutes) is
+     * retried once with Izmir's clock.
+     */
+    private fun exchange(method: String, path: String, body: RequestBody?, retry: Boolean = true): Pair<Int, ByteArray> {
+        val ring = keyring?.takeIf { path.substringBefore('?') !in unsigned }
+        val bytes = body?.let { b -> okio.Buffer().also { b.writeTo(it) }.readByteArray() } ?: ByteArray(0)
+        val url = (baseUrl + path).toHttpUrl()
+        val builder = Request.Builder().url(url).method(method, body).header("X-Izmir-Protocol", PROTOCOL.toString())
+        val nonce = IzmirCrypto.newNonce()
+        if (ring != null) {
+            val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
+            val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
+            val text = IzmirCrypto.requestString(method, target, time, nonce, bytes)
+            builder.header("X-Izmir-Device", ring.deviceId).header("X-Izmir-Time", time).header("X-Izmir-Nonce", nonce)
+                .header("X-Izmir-Signature", IzmirCrypto.b64e(ring.device.sign(text.toByteArray())))
+        }
+        http.newCall(builder.build()).execute().use { resp ->
+            val out = resp.body.bytes()
+            if (ring == null) return resp.code to out
+            val signature = resp.header("X-Izmir-Signature") ?: ""
+            if (!IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, resp.code, out), signature)) {
+                throw IOException("The answer was not signed by your Izmir (HTTP ${resp.code}). Check the address.")
+            }
+            if (resp.code == 401 && retry) {
+                val serverTime = runCatching {
+                    json.parseToJsonElement(String(out)).jsonObject["server_time"]?.jsonPrimitive?.long
+                }.getOrNull()
+                if (serverTime != null) {
+                    clockOffsets[baseUrl] = serverTime - System.currentTimeMillis() / 1000
+                    return exchange(method, path, body, retry = false)
+                }
+            }
+            return resp.code to out
+        }
+    }
+
+    /** JSON request body. */
+    private inline fun <reified T> body(value: T) = json.encodeToString(value).toRequestBody(jsonType)
+
+    /**
+     * Health check; returns (round trip in ms, compatibility). Throws when the address is not an Izmir server
+     * or when this app and that Izmir cannot talk (the message says which one to update).
+     */
+    suspend fun health(): Pair<Long, Compat> {
+        val start = System.nanoTime()
+        val h = runCatching { json.decodeFromString<Health>(call("GET", "/v1/health")) }
+            .getOrElse { e ->
+                if (e is ApiException) throw e
+                throw IOException("Can't reach $baseUrl. Is Hermes running, and is the address right? " +
+                    "(${e.message ?: e.javaClass.simpleName})", e)
+            }
+        if (h.server != "izmir") throw IOException("Not an Izmir server at this address.")
+        val compat = Compat.of(h.protocol)
+        if (compat.blocking) throw IOException(compat.notice)
+        return (System.nanoTime() - start) / 1_000_000 to compat
+    }
+
+    /** Pairing handshake with the code and server key from a pairing QR and this phone's new [device] keys. */
+    suspend fun pair(pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys): PairResult {
+        val hs = IzmirCrypto.Handshake(pairing)
+        val req = hs.request(deviceName, device).toString().toRequestBody(jsonType)
+        val answer = json.parseToJsonElement(call("POST", "/v1/pair", req)).jsonObject
+        val ring = try {
+            Keyring.fromPairing(hs.finish(answer), device, pairing.serverKey)
+        } catch (e: CryptoException) {
+            throw java.io.IOException("This server's answer could not be verified. Is the address right?")
+        }
+        return PairResult(ring.deviceId, ring)
+    }
+
+    /** Fetch the KEKs again (after a rotation, or for a message with an unknown key id). */
+    suspend fun refreshKeys() {
+        val ring = keys()
+        ring.take(json.parseToJsonElement(call("GET", "/v1/keys")).jsonObject)
+        onKeysChanged()
+    }
+
+    /** The keyring, or an error when this client is not paired. */
+    private fun keys(): Keyring = keyring ?: throw IllegalStateException("Not paired.")
+
+    /** A wire message (body sealed in "enc") as one with a plain "body"; unreadable ones say so. */
+    internal fun openMessage(m: JsonObject): JsonObject {
+        val conv = m["conversation_id"]!!.jsonPrimitive.content
+        val id = m["id"]!!.jsonPrimitive.content
+        val sender = m["sender"]!!.jsonPrimitive.content
+        val type = m["type"]!!.jsonPrimitive.content
+        return try {
+            val plain = IzmirCrypto.openEnvelope(m["enc"] as? JsonObject, keys()::kek) {
+                IzmirCrypto.msgAad(conv, id, sender, type, it)
+            }
+            JsonObject(m + ("body" to json.parseToJsonElement(String(plain))))
+        } catch (e: CryptoException) {
+            JsonObject(m + ("type" to JsonPrimitive("text")) +
+                ("body" to buildJsonObject { put("text", "🔒 This message could not be decrypted.") }))
+        }
+    }
+
+    /** A wire conversation (title sealed) as one with a plain title. */
+    internal fun openConversation(c: JsonObject): JsonObject {
+        val id = c["id"]!!.jsonPrimitive.content
+        val title = try {
+            String(IzmirCrypto.openEnvelope(c["title"] as? JsonObject, keys()::kek) { IzmirCrypto.titleAad(id, it) })
+        } catch (e: CryptoException) {
+            "🔒 Chat"
+        }
+        return JsonObject(c + ("title" to JsonPrimitive(title)))
+    }
+
+    /** Open every message and conversation event of a sync answer. */
+    private fun openEvents(answer: JsonObject): JsonObject {
+        val events = answer["events"]!!.jsonArray.map { e ->
+            val o = e.jsonObject
+            val data = o["data"]!!.jsonObject
+            val opened: JsonElement = when (o["kind"]?.jsonPrimitive?.content) {
+                "message" -> openMessage(data)
+                "conversation" -> openConversation(data)
+                else -> data
+            }
+            JsonObject(o + ("data" to opened))
+        }
+        return JsonObject(answer + ("events" to JsonArray(events)))
+    }
+
+    /** Whether a sync answer or message names a KEK this phone does not have. */
+    private fun unknownKey(element: JsonElement): Boolean = when (element) {
+        is JsonObject -> element["kek"]?.let { k -> k is JsonPrimitive && keys().kek(k.content) == null } == true ||
+            element.values.any { unknownKey(it) }
+        is JsonArray -> element.any { unknownKey(it) }
+        else -> false
+    }
+
+    /** Fetch keys first if [element] uses one this phone lacks (after a rotation on the server). */
+    private suspend fun ensureKeys(element: JsonElement) {
+        if (unknownKey(element)) runCatching { refreshKeys() }
+    }
+
+    /** Profiles this Hermes serves right now. */
+    suspend fun profiles(): List<ProfileOut> = json.decodeFromString<ProfilesOut>(call("GET", "/v1/profiles")).profiles
+
+    /** Path prefix of one profile. */
+    private fun p(profile: String) = "/v1/p/$profile"
+
+    /** Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile]. */
+    suspend fun upload(profile: String, conversationId: String, bytes: ByteArray): Pair<String, ByteArray> {
+        val fileId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val key = IzmirCrypto.newKey()
+        val sealed = withContext(Dispatchers.Default) { IzmirCrypto.sealFile(key, fileId, bytes) }
+        call("POST", "${p(profile)}/files?conversation_id=$conversationId&id=$fileId",
+            sealed.toRequestBody("application/octet-stream".toMediaType()))
+        return fileId to key
+    }
+
+    /** Download and decrypt a file with the key from its message. */
+    suspend fun download(profile: String, fileId: String, key: ByteArray): ByteArray = withContext(Dispatchers.IO) {
+        val (code, blob) = exchange("GET", "${p(profile)}/files/$fileId", null)
+        if (code !in 200..299) throw ApiException(code, errorText(code, String(blob)))
+        IzmirCrypto.unsealFile(key, fileId, blob)
+    }
+
+    /** Profile name, this device, slash commands. */
+    suspend fun commands(profile: String): List<Command> =
+        json.decodeFromString<CommandsOut>(call("GET", "${p(profile)}/commands")).commands
+
+    /** Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened. */
+    private suspend fun sendSealed(profile: String, id: String, conversationId: String, type: String,
+                                   plain: JsonObject): SendOut {
+        val ring = keys()
+        val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), plain.toString().toByteArray()) {
+            IzmirCrypto.msgAad(conversationId, id, "user", type, it)
+        }
+        val req = buildJsonObject {
+            put("id", id); put("conversation_id", conversationId); put("type", type); put("enc", env)
+        }
+        val answer = json.parseToJsonElement(call("POST", "${p(profile)}/messages",
+            req.toString().toRequestBody(jsonType))).jsonObject
+        ensureKeys(answer)
+        val opened = JsonObject(answer + ("message" to openMessage(answer["message"]!!.jsonObject)))
+        return json.decodeFromJsonElement(SendOut.serializer(), opened)
+    }
+
+    /** Send a text message (or /command). */
+    suspend fun sendText(profile: String, id: String, conversationId: String, text: String): SendOut =
+        sendSealed(profile, id, conversationId, "text", buildJsonObject { put("text", text) })
+
+    /** Send a message carrying an uploaded file (its key travels inside the sealed body). */
+    suspend fun sendFile(profile: String, id: String, conversationId: String, fileId: String, key: ByteArray,
+                         name: String, mime: String, size: Long, caption: String, voice: Boolean = false): SendOut =
+        sendSealed(profile, id, conversationId, "file", buildJsonObject {
+            put("file_id", fileId); put("key", IzmirCrypto.b64e(key)); put("name", name); put("mime", mime)
+            put("size", size); put("caption", caption); put("voice", voice)
+        })
+
+    /** Answer an approval or clarify card with one of its option values (or "other"); returns the updated card. */
+    suspend fun answerCard(profile: String, messageId: String, value: String): MessageOut {
+        val answer = json.parseToJsonElement(call("POST", "${p(profile)}/cards/$messageId/answer",
+            body(CardAnswerIn(value)))).jsonObject
+        ensureKeys(answer)
+        return json.decodeFromJsonElement(MessageOut.serializer(), openMessage(answer["message"]!!.jsonObject))
+    }
+
+    /** Rename a conversation of one profile (the title is sealed). */
+    suspend fun renameConversation(profile: String, conversationId: String, title: String) {
+        val ring = keys()
+        val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), title.trim().toByteArray()) {
+            IzmirCrypto.titleAad(conversationId, it)
+        }
+        call("PATCH", "${p(profile)}/conversations/$conversationId",
+            buildJsonObject { put("title", env) }.toString().toRequestBody(jsonType))
+    }
+
+    /** Delete a conversation of one profile (messages and files on the Hermes machine too). */
+    suspend fun deleteConversation(profile: String, conversationId: String) {
+        call("DELETE", "${p(profile)}/conversations/$conversationId")
+    }
+
+    /** Events of one profile after [cursor], opened; waits up to [wait] seconds for new ones. */
+    suspend fun sync(profile: String, cursor: Long, wait: Int): SyncOut {
+        val answer = json.parseToJsonElement(call("GET", "${p(profile)}/sync?cursor=$cursor&wait=$wait")).jsonObject
+        ensureKeys(answer)
+        return json.decodeFromJsonElement(SyncOut.serializer(), openEvents(answer))
+    }
+}

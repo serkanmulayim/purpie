@@ -1,0 +1,667 @@
+package app.purpie
+
+import android.app.Application
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.widget.Toast
+import app.purpie.data.FileRef
+import app.purpie.data.apiFor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.purpie.data.ChatItem
+import app.purpie.data.ChatPalette
+import app.purpie.data.Address
+import app.purpie.data.ConversationUi
+import app.purpie.data.Delivery
+import app.purpie.data.NotifyPrefs
+import app.purpie.data.OutboxItem
+import app.purpie.data.Prefs
+import app.purpie.data.SavedServer
+import app.purpie.data.Secrets
+import app.purpie.data.ServerChats
+import app.purpie.data.chatItemOf
+import app.purpie.net.ApiException
+import app.purpie.net.Command
+import app.purpie.net.IzmirApi
+import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.KeystoreDeviceKeys
+import app.purpie.crypto.Keyring
+import app.purpie.net.ProfileOut
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.net.URI
+import java.util.UUID
+
+/** Which screen is shown. */
+sealed interface Screen {
+    /** Home: the selected Hermes's profiles (a dropdown at the top switches Hermes). */
+    data object Home : Screen
+
+    /** Pair a Hermes; with [repairId], pair an existing entry again (this phone was revoked). */
+    data class AddServer(val repairId: String? = null) : Screen
+
+    /** Conversations of one profile. */
+    data class Conversations(val serverId: String, val profile: String) : Screen
+
+    /** One conversation. */
+    data class Chat(val serverId: String, val profile: String, val conversationId: String) : Screen
+
+    /** App settings; [back] is the screen to return to. */
+    data class Settings(val back: Screen) : Screen
+
+    /** One server's connection settings. */
+    data class ServerSettings(val serverId: String, val back: Screen) : Screen
+}
+
+/** A Hermes profile served by a paired server. */
+data class ProfileUi(
+    val id: String, // id in URLs ("default" for the main profile)
+    val name: String, // shown in the app
+    val online: Boolean = false, // last request for this profile succeeded
+    val problem: String? = null, // why it is offline, if known
+    val commands: List<Command> = emptyList(), // slash commands
+)
+
+/** A paired server (one Hermes deployment) as the UI shows it. */
+data class ServerUi(
+    val id: String, // local id
+    val name: String, // name given when pairing
+    val url: String, // base URL
+    val online: Boolean = false, // the profile list could be read
+    val problem: String? = null, // why it is offline, if known
+    val unauthorized: Boolean = false, // the server refused this phone (revoked): pair again
+    val notice: String? = null, // a warning that keeps it working (e.g. update the app soon)
+    val profiles: List<ProfileUi> = emptyList(), // profiles that run Izmir
+) {
+    /** One profile by id. */
+    fun profile(id: String): ProfileUi? = profiles.firstOrNull { it.id == id }
+}
+
+/** Whole UI state. */
+data class UiState(
+    val screen: Screen = Screen.Home, // current screen
+    val loaded: Boolean = false, // saved servers read
+    val servers: List<ServerUi> = emptyList(), // paired servers
+    val selectedServerId: String? = null, // Hermes shown on Home (remembered)
+    val notify: NotifyPrefs = NotifyPrefs(), // notification choices (used once push exists)
+    val palette: ChatPalette = ChatPalette.DARK, // the app's color design
+    val chats: Map<String, ServerChats> = emptyMap(), // chatKey(server, profile) → its conversations and messages
+    val typing: Map<String, Set<String>> = emptyMap(), // chatKey(server, profile) → conversations where Hermes types
+    val busy: Boolean = false, // long operation running
+    val error: String? = null, // last error to show
+    val connectionTest: String? = null, // result of the last "Test connection"
+)
+
+/** Largest file the app uploads (Izmir accepts up to 25 MB). */
+const val MAX_FILE_BYTES = 25 * 1024 * 1024
+
+/** Name, type and bytes of a file picked with the system picker; null if it cannot be read. */
+private fun readPicked(app: Application, uri: Uri): Triple<String, String, ByteArray>? = runCatching {
+    val resolver = app.contentResolver
+    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    } ?: uri.lastPathSegment ?: "file"
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    val bytes = resolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > MAX_FILE_BYTES) return@use ByteArray(MAX_FILE_BYTES + 1) // too big: report, don't load it all
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    } ?: return null
+    Triple(name, mime, bytes)
+}.getOrNull()
+
+/** Write a decrypted download to Downloads/Purpie (MediaStore; no storage permission needed). */
+private fun saveToDownloads(app: Application, name: String, mime: String, bytes: ByteArray) {
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Purpie")
+    }
+    val resolver = app.contentResolver
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Could not create the file in Downloads.")
+    resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IllegalStateException("Could not write the file.")
+}
+
+/** Key of one profile's chats in [UiState.chats] and [UiState.typing]. */
+fun chatKey(serverId: String, profile: String) = "$serverId/$profile"
+
+/** App logic: pairing, servers and profiles, messaging, the outbox and the foreground sync loops. */
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = Prefs(app) // persisted servers and outbox
+    private val _state = MutableStateFlow(UiState()) // backing state
+    val state: StateFlow<UiState> = _state // observed by the UI
+
+    private var saved: List<SavedServer> = emptyList() // servers as stored
+    private val apis = mutableMapOf<String, IzmirApi>() // server id → client
+    private val cursors = mutableMapOf<String, Long>() // chatKey → sync cursor
+    private val serverJobs = mutableMapOf<String, Job>() // server id → profile-list loop
+    private val profileJobs = mutableMapOf<String, Job>() // chatKey → sync loop
+    private var outbox: List<OutboxItem> = emptyList() // unsent messages
+    private val outboxLock = Mutex() // one flush at a time
+    private var foreground = false // app visible: sync loops run only then (battery)
+
+    init {
+        viewModelScope.launch {
+            saved = prefs.servers()
+            outbox = prefs.outbox()
+            saved.forEach { s -> makeApi(s, s.url)?.let { apis[s.id] = it } }
+            val remembered = prefs.selectedServer()?.takeIf { id -> saved.any { it.id == id } } ?: saved.firstOrNull()?.id
+            val notify = prefs.notify()
+            val palette = prefs.palette()
+            if (notify.background && foreground) NotifierService.start(getApplication())
+            _state.update { st ->
+                st.copy(loaded = true, servers = saved.map { it.toUi() }, selectedServerId = remembered,
+                    notify = notify, palette = palette,
+                    screen = if (saved.isEmpty()) Screen.AddServer() else Screen.Home)
+            }
+            outbox.forEach { o -> addLocal(o.serverId, o.profile, o.conversationId, o.id, o.text, Delivery.SENDING) }
+            if (foreground) startSync()
+        }
+    }
+
+    // -- helpers -------------------------------------------------------------------
+
+    /** Run [block] with the busy flag and error capture. */
+    private fun task(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, error = null) }
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: e.toString()) }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /** A client for a saved server at [url] with its keys and pinned certificate; null if unreadable. */
+    private fun makeApi(server: SavedServer, url: String): IzmirApi? =
+        apiFor(server, url, onKeysChanged = { ring -> saveKeys(server.id, ring) })
+
+    /** Persist a server's keyring after new KEKs arrived (a rotation on the Hermes machine). */
+    private fun saveKeys(serverId: String, ring: Keyring) {
+        viewModelScope.launch {
+            saved = saved.map { if (it.id == serverId) it.copy(sealedKeys = Secrets.seal(ring.toJson())) else it }
+            prefs.saveServers(saved)
+        }
+    }
+
+    /** Delete a saved server's device keys from the Keystore (it is forgotten or paired again). */
+    private fun deleteDeviceKeys(server: SavedServer) {
+        Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it, KeystoreDeviceKeys::load) }?.device?.delete()
+    }
+
+    /** Stored server → UI row. */
+    private fun SavedServer.toUi() = ServerUi(id, name, url)
+
+    /** Update one server's UI row. */
+    private fun updateServer(id: String, change: (ServerUi) -> ServerUi) =
+        _state.update { s -> s.copy(servers = s.servers.map { if (it.id == id) change(it) else it }) }
+
+    /** Update one profile's UI row. */
+    private fun updateProfile(serverId: String, profile: String, change: (ProfileUi) -> ProfileUi) =
+        updateServer(serverId) { s -> s.copy(profiles = s.profiles.map { if (it.id == profile) change(it) else it }) }
+
+    /** Update one profile's chats. */
+    private fun updateChats(serverId: String, profile: String, change: (ServerChats) -> ServerChats) {
+        val key = chatKey(serverId, profile)
+        _state.update { s -> s.copy(chats = s.chats + (key to change(s.chats[key] ?: ServerChats()))) }
+    }
+
+    /** The certificate pin of a paired server (to test a new address against the same Izmir). */
+    fun pinOf(serverId: String): ByteArray? = saved.firstOrNull { it.id == serverId }?.let { IzmirCrypto.b64d(it.tlsPin) }
+
+    /** Show an error message. */
+    fun showError(message: String) = _state.update { it.copy(error = message) }
+
+    /** Clear the error dialog. */
+    fun dismissError() = _state.update { it.copy(error = null) }
+
+    /** Navigate. */
+    fun go(screen: Screen) = _state.update { it.copy(screen = screen, connectionTest = null) }
+
+    /** Choose the app's color design. */
+    fun setPalette(p: ChatPalette) {
+        _state.update { it.copy(palette = p) }
+        viewModelScope.launch { prefs.savePalette(p) }
+    }
+
+    /** Change notification choices; turning the background connection on or off starts or stops it. */
+    fun setNotify(n: NotifyPrefs) {
+        val before = _state.value.notify
+        _state.update { it.copy(notify = n) }
+        viewModelScope.launch {
+            prefs.saveNotify(n)
+            val app = getApplication<Application>()
+            when {
+                !n.background -> NotifierService.stop(app)
+                !before.background || before.waitMinutes != n.waitMinutes -> {
+                    NotifierService.stop(app) // restart with the new wait
+                    NotifierService.start(app)
+                }
+            }
+        }
+    }
+
+    /** Open one chat (from a notification tap). */
+    fun openChat(serverId: String, profile: String, conversationId: String) {
+        if (saved.any { it.id == serverId }) go(Screen.Chat(serverId, profile, conversationId))
+    }
+
+    /** Show another Hermes on Home and remember it. */
+    fun selectServer(serverId: String) {
+        _state.update { it.copy(selectedServerId = serverId, screen = Screen.Home) }
+        viewModelScope.launch { prefs.saveSelectedServer(serverId) }
+    }
+
+    /** Back navigation; returns false when there is nowhere to go. */
+    fun back(): Boolean {
+        val next = when (val s = _state.value.screen) {
+            is Screen.Chat -> Screen.Conversations(s.serverId, s.profile)
+            is Screen.Conversations -> Screen.Home
+            is Screen.Settings -> s.back
+            is Screen.ServerSettings -> s.back
+            is Screen.AddServer -> if (saved.isEmpty()) return false else Screen.Home
+            Screen.Home -> return false
+        }
+        go(next)
+        return true
+    }
+
+    /** The app came to the foreground or went to the background. */
+    fun setForeground(visible: Boolean) {
+        foreground = visible
+        app.purpie.data.AppState.visible.value = visible
+        if (visible) {
+            startSync()
+            Notifications.clearChats(getApplication())
+            if (_state.value.notify.background) NotifierService.start(getApplication()) // allowed while visible
+        } else stopSync()
+    }
+
+    // -- pairing and server settings --------------------------------------------------
+
+    /**
+     * Check that [host]:[port] answers as the Izmir whose certificate is [pin] (from the pairing QR, or the paired
+     * server's); result goes to [UiState.connectionTest].
+     */
+    fun testConnection(host: String, port: String, pin: ByteArray?) {
+        viewModelScope.launch {
+            if (pin == null) {
+                _state.update { it.copy(connectionTest = "✗ Scan or paste the pairing code first.") }
+                return@launch
+            }
+            _state.update { it.copy(connectionTest = "Testing…") }
+            val text = Address.url(host, port).fold(
+                onSuccess = { clean ->
+                    runCatching { IzmirApi(clean, null, http = IzmirApi.pinned(pin)).health() }.fold(
+                        onSuccess = { (ms, compat) -> "✓ Izmir server reachable ($ms ms)" +
+                            (compat.notice?.let { "\n⚠ $it" } ?: "") },
+                        onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
+                },
+                onFailure = { e -> "✗ ${e.message}" })
+            _state.update { it.copy(connectionTest = text) }
+        }
+    }
+
+    /**
+     * Pair with a pairing text (QR content from `hermes izmir pair`), or pair [repairId] again; selects it. The
+     * address comes from the QR unless [host] is filled in (the QR has none when Izmir does not know it).
+     */
+    fun pair(pairingText: String, host: String, port: String, name: String, repairId: String? = null) = task {
+        val pairing = IzmirCrypto.parsePairing(pairingText)
+        val clean = (if (host.isNotBlank()) Address.url(host, port) else if (pairing.address.isNotBlank())
+            Address.url(pairing.address, Address.DEFAULT_PORT.toString())
+        else Result.failure(IllegalArgumentException("This code has no address: enter the Hermes machine's address."))
+            ).getOrThrow()
+        val client = IzmirApi.pinned(pairing.tlsPin) // trust only the certificate named in the QR
+        IzmirApi(clean, http = client).health()
+        val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID()) // new hardware-held keys
+        val paired = try {
+            IzmirApi(clean, http = client).pair(pairing, Build.MODEL ?: "Android phone", device)
+        } catch (e: Exception) {
+            device.delete()
+            throw e
+        }
+        val old = saved.firstOrNull { it.id == repairId }
+        val label = name.trim().ifEmpty { old?.name ?: runCatching { URI(clean).host }.getOrNull() ?: "Hermes" }
+        val server = SavedServer(old?.id ?: UUID.randomUUID().toString(), label, clean, paired.deviceId,
+            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin))
+        if (old != null) {
+            stopServer(old.id)
+            deleteDeviceKeys(old)
+        }
+        saved = saved.filterNot { it.id == server.id } + server
+        prefs.saveServers(saved)
+        val api = makeApi(server, clean) ?: throw IllegalStateException("Could not store the keys.")
+        apis[server.id] = api
+        val profiles = runCatching { api.profiles() }.getOrDefault(emptyList())
+        val row = server.toUi().copy(online = true, profiles = profiles.map { p -> ProfileUi(p.id, p.name) })
+        _state.update { s -> s.copy(servers = s.servers.filterNot { it.id == server.id } + row) }
+        selectServer(server.id)
+        if (foreground) startSync(server.id)
+    }
+
+    /** Move a paired server to another address (same Hermes, same keys). */
+    fun saveServerConnection(serverId: String, host: String, port: String) = task {
+        val clean = Address.url(host, port).getOrThrow()
+        val server = saved.first { it.id == serverId }
+        val moved = makeApi(server, clean) ?: throw IllegalStateException("Keys lost; pair again.")
+        runCatching { moved.profiles() }.onFailure { e ->
+            throw IllegalStateException("Not saved: your Izmir does not answer at $clean (${e.message}).")
+        }
+        saved = saved.map { if (it.id == serverId) it.copy(url = clean) else it }
+        prefs.saveServers(saved)
+        apis[serverId] = moved
+        updateServer(serverId) { it.copy(url = clean) }
+        _state.update { it.copy(connectionTest = "✓ Saved") }
+        if (foreground) startSync(serverId)
+    }
+
+    /** Forget a server on this phone (this device stays paired until `hermes izmir revoke`). */
+    fun forgetServer(serverId: String) = task {
+        stopServer(serverId)
+        saved.firstOrNull { it.id == serverId }?.let(::deleteDeviceKeys)
+        apis.remove(serverId)
+        cursors.keys.removeAll { it.startsWith("$serverId/") }
+        saved = saved.filterNot { it.id == serverId }
+        prefs.saveServers(saved)
+        outbox = outbox.filterNot { it.serverId == serverId }
+        prefs.saveOutbox(outbox)
+        val next = saved.firstOrNull()?.id
+        _state.update { s ->
+            s.copy(servers = s.servers.filterNot { it.id == serverId },
+                chats = s.chats.filterKeys { !it.startsWith("$serverId/") },
+                selectedServerId = if (s.selectedServerId == serverId) next else s.selectedServerId,
+                screen = if (saved.isEmpty()) Screen.AddServer() else Screen.Home)
+        }
+        prefs.saveSelectedServer(_state.value.selectedServerId)
+    }
+
+    // -- conversations and messages -------------------------------------------------------
+
+    /** Start a new conversation (created on the server with its first message). */
+    fun newConversation(serverId: String, profile: String) =
+        go(Screen.Chat(serverId, profile, UUID.randomUUID().toString().replace("-", "")))
+
+    /** Show a message written here before the server confirmed it. */
+    private fun addLocal(serverId: String, profile: String, conversationId: String, id: String, text: String,
+                         delivery: Delivery) {
+        updateChats(serverId, profile) { chats ->
+            val withConv = if (chats.conversations.containsKey(conversationId)) chats else chats.copy(
+                conversations = chats.conversations + (conversationId to
+                    ConversationUi(conversationId, text.take(60), System.currentTimeMillis() / 1000.0)))
+            withConv.put(ChatItem(id, conversationId, true, "text", text, Double.MAX_VALUE, delivery = delivery))
+        }
+    }
+
+    /** Send a text message (slash commands are plain text); it waits in the outbox while offline. */
+    fun send(serverId: String, profile: String, conversationId: String, text: String) {
+        val body = text.trim()
+        if (body.isEmpty()) return
+        val item = OutboxItem(serverId, profile, UUID.randomUUID().toString().replace("-", ""), conversationId, body,
+            System.currentTimeMillis() / 1000.0)
+        addLocal(serverId, profile, conversationId, item.id, body, Delivery.SENDING)
+        viewModelScope.launch {
+            outboxLock.withLock { outbox = outbox + item; prefs.saveOutbox(outbox) }
+            flush(serverId, profile)
+        }
+    }
+
+    /** Send a failed message again. */
+    fun retry(serverId: String, profile: String, item: ChatItem) {
+        if (item.file != null) { // the picked file's bytes are not kept: ask to pick it again
+            updateChats(serverId, profile) { it.copy(messages = it.messages + (item.conversationId to
+                (it.messages[item.conversationId].orEmpty() - item.id))) }
+            _state.update { it.copy(error = "Pick ${item.file.name} again with 📎 to resend it.") }
+            return
+        }
+        updateChats(serverId, profile) { chats ->
+            chats.copy(messages = chats.messages + (item.conversationId to
+                (chats.messages[item.conversationId].orEmpty() - item.id)))
+        }
+        send(serverId, profile, item.conversationId, item.text)
+    }
+
+    /** Send a file picked on the phone (with the typed text as its caption); files are not queued while offline. */
+    fun sendFile(serverId: String, profile: String, conversationId: String, uri: Uri, caption: String) {
+        val app = getApplication<Application>()
+        val id = UUID.randomUUID().toString().replace("-", "")
+        viewModelScope.launch {
+            val picked = withContext(Dispatchers.IO) { readPicked(app, uri) }
+            if (picked == null) {
+                _state.update { it.copy(error = "Could not read that file.") }
+                return@launch
+            }
+            val (name, mime, bytes) = picked
+            if (bytes.size > MAX_FILE_BYTES) {
+                _state.update { it.copy(error = "Files can be at most ${MAX_FILE_BYTES / (1024 * 1024)} MB.") }
+                return@launch
+            }
+            val local = ChatItem(id, conversationId, true, "file", "📎 $name", Double.MAX_VALUE, delivery = Delivery.SENDING,
+                file = FileRef("", "", name, mime, bytes.size.toLong(), caption.trim(), null, false))
+            updateChats(serverId, profile) { it.put(local) }
+            try {
+                val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+                val (fileId, key) = api.upload(profile, conversationId, bytes)
+                val out = api.sendFile(profile, id, conversationId, fileId, key, name, mime, bytes.size.toLong(),
+                    caption.trim())
+                updateChats(serverId, profile) { it.put(chatItemOf(out.message)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateChats(serverId, profile) { it.mark(conversationId, id, Delivery.FAILED) }
+                _state.update { it.copy(error = "File not sent: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    /** Download a file of a message, decrypt it on the phone and save it to Downloads/Purpie. */
+    fun downloadFile(serverId: String, profile: String, item: ChatItem) {
+        val file = item.file ?: return
+        val app = getApplication<Application>()
+        val api = apis[serverId]
+        if (api == null || file.fileId.isEmpty() || file.key.isEmpty()) {
+            _state.update { it.copy(error = "This file cannot be downloaded (not sent yet, or the phone is not paired).") }
+            return
+        }
+        Toast.makeText(app, "Downloading ${file.name}", Toast.LENGTH_SHORT).show()
+        task {
+            val bytes = api.download(profile, file.fileId, IzmirCrypto.b64d(file.key))
+            withContext(Dispatchers.IO) { saveToDownloads(app, file.name, file.mime, bytes) }
+            Toast.makeText(app, "Saved to Downloads/Purpie: ${file.name}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Answer an approval or clarify card; the card closes when Hermes accepts the answer. */
+    fun answerCard(serverId: String, profile: String, item: ChatItem, value: String) = task {
+        val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+        try {
+            val updated = api.answerCard(profile, item.id, value)
+            updateChats(serverId, profile) { it.put(chatItemOf(updated)) }
+        } catch (e: ApiException) {
+            if (e.code == 409) throw IllegalStateException("This question is no longer open (answered elsewhere or timed out).")
+            throw e
+        }
+    }
+
+    /** Rename a conversation (on the Hermes machine; other phones get it through sync). */
+    fun renameConversation(serverId: String, profile: String, conversationId: String, title: String) = task {
+        val clean = title.trim()
+        require(clean.isNotEmpty()) { "Enter a name for the chat." }
+        val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+        api.renameConversation(profile, conversationId, clean)
+        updateChats(serverId, profile) { chats ->
+            val c = chats.conversations[conversationId] ?: return@updateChats chats
+            chats.copy(conversations = chats.conversations + (conversationId to c.copy(title = clean.take(60))))
+        }
+    }
+
+    /** Delete a conversation on the Hermes machine and here (unsent messages for it are dropped too). */
+    fun deleteConversation(serverId: String, profile: String, conversationId: String) = task {
+        val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+        try {
+            api.deleteConversation(profile, conversationId)
+        } catch (e: ApiException) {
+            if (e.code != 404) throw e // 404: it never reached the server (only unsent messages) or is gone already
+        }
+        outboxLock.withLock {
+            outbox = outbox.filterNot { it.serverId == serverId && it.profile == profile && it.conversationId == conversationId }
+            prefs.saveOutbox(outbox)
+        }
+        updateChats(serverId, profile) { it.remove(conversationId) }
+        val screen = _state.value.screen
+        if (screen is Screen.Chat && screen.conversationId == conversationId) go(Screen.Conversations(serverId, profile))
+    }
+
+    /** Try to send everything waiting for one profile; network errors keep items queued. */
+    private suspend fun flush(serverId: String, profile: String) = outboxLock.withLock {
+        val api = apis[serverId] ?: return@withLock
+        for (item in outbox.filter { it.serverId == serverId && it.profile == profile }) {
+            try {
+                val out = api.sendText(profile, item.id, item.conversationId, item.text)
+                updateChats(serverId, profile) { chats ->
+                    val known = chats.messages[item.conversationId]?.get(item.id)?.delivery
+                    val fresh = chatItemOf(out.message)
+                    chats.put(if (known == Delivery.DELIVERED) fresh.copy(delivery = known) else fresh)
+                }
+            } catch (e: ApiException) {
+                if (e.code == 401 || e.code == 404 || e.code == 429 || e.code >= 500) return@withLock // retry later
+                updateChats(serverId, profile) { it.mark(item.conversationId, item.id, Delivery.FAILED) }
+                _state.update { it.copy(error = "Message not sent: ${e.message}") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@withLock // offline: keep the rest queued
+            }
+            outbox = outbox.filterNot { it.id == item.id }
+            prefs.saveOutbox(outbox)
+        }
+    }
+
+    // -- sync loops ---------------------------------------------------------------------------
+
+    /** Start the loops of every server (or just [only]). */
+    private fun startSync(only: String? = null) {
+        val ids = only?.let { listOf(it) } ?: saved.map { it.id }
+        ids.forEach { id ->
+            stopServer(id)
+            serverJobs[id] = viewModelScope.launch { serverLoop(id) }
+        }
+    }
+
+    /** Stop one server's loops. */
+    private fun stopServer(serverId: String) {
+        serverJobs.remove(serverId)?.cancel()
+        profileJobs.keys.filter { it.startsWith("$serverId/") }.forEach { profileJobs.remove(it)?.cancel() }
+    }
+
+    /** Stop all loops (app in background). */
+    private fun stopSync() {
+        serverJobs.values.forEach { it.cancel() }
+        serverJobs.clear()
+        profileJobs.values.forEach { it.cancel() }
+        profileJobs.clear()
+    }
+
+    /** Keep a server's profile list fresh and one sync loop running per profile. */
+    private suspend fun serverLoop(serverId: String) {
+        var failures = 0
+        while (viewModelScope.isActive) {
+            val api = apis[serverId] ?: return
+            try {
+                val (_, compat) = api.health() // throws when this app and that Izmir cannot talk
+                applyProfiles(serverId, api.profiles())
+                updateServer(serverId) { it.copy(online = true, problem = null, unauthorized = false, notice = compat.notice) }
+                failures = 0
+                delay(60_000)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
+                val rejected = e is ApiException && e.code == 401
+                updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
+                    profiles = s.profiles.map { it.copy(online = false, problem = problem) }) }
+                if (rejected) return // nothing to retry until the phone is paired again
+                failures++
+                delay(listOf(2_000L, 5_000L, 10_000L, 30_000L)[minOf(failures - 1, 3)])
+            }
+        }
+    }
+
+    /** Show the server's current profiles; start loops for new ones and stop loops of removed ones. */
+    private fun applyProfiles(serverId: String, list: List<ProfileOut>) {
+        val ids = list.map { it.id }.toSet()
+        updateServer(serverId) { s ->
+            s.copy(profiles = list.map { p -> s.profile(p.id)?.copy(name = p.name) ?: ProfileUi(p.id, p.name) })
+        }
+        profileJobs.keys.filter { it.startsWith("$serverId/") && it.substringAfter('/') !in ids }
+            .forEach { profileJobs.remove(it)?.cancel() }
+        ids.forEach { id ->
+            val key = chatKey(serverId, id)
+            if (profileJobs[key]?.isActive != true) profileJobs[key] = viewModelScope.launch { profileLoop(serverId, id) }
+        }
+    }
+
+    /** Long-poll one profile while the app is visible; marks it online/offline and flushes its outbox. */
+    private suspend fun profileLoop(serverId: String, profile: String) {
+        val key = chatKey(serverId, profile)
+        var failures = 0
+        var needInfo = true
+        var more = true
+        while (viewModelScope.isActive) {
+            val api = apis[serverId] ?: return
+            try {
+                if (needInfo) {
+                    val commands = api.commands(profile)
+                    updateProfile(serverId, profile) { it.copy(online = true, problem = null, commands = commands) }
+                    needInfo = false
+                }
+                flush(serverId, profile)
+                val out = api.sync(profile, cursors[key] ?: 0L, if (more) 0 else 25)
+                cursors[key] = out.cursor
+                app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
+                more = out.more
+                updateChats(serverId, profile) { it.apply(out.events) }
+                _state.update { s -> s.copy(typing = s.typing + (key to out.typing.toSet())) }
+                updateProfile(serverId, profile) { it.copy(online = true, problem = null) }
+                failures = 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
+                updateProfile(serverId, profile) { it.copy(online = false, problem = problem) }
+                needInfo = true
+                more = false
+                failures++
+                delay(listOf(2_000L, 5_000L, 10_000L, 30_000L)[minOf(failures - 1, 3)])
+            }
+        }
+    }
+}
