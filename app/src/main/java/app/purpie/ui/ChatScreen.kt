@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -125,7 +126,15 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
         if (uri != null) attached = describePicked(context, uri)
     }
 
-    LaunchedEffect(bubbles.size, typing) { if (bubbles.isNotEmpty()) listState.animateScrollToItem(bubbles.size) }
+    // Jump to the end when a new message arrives (not when older ones are added at the top).
+    // The list is reversed (anchored at the bottom): index 0 is the newest. A new message scrolls back to it.
+    LaunchedEffect(bubbles.lastOrNull()?.id, typing) { if (bubbles.isNotEmpty()) listState.animateScrollToItem(0) }
+    val newestFirst = bubbles.asReversed()
+    val olderDone = "$serverId/$profile/$conversationId" in state.olderDone
+    // Older pages load only after the user drags the list (not while it is built and jumps to the end).
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    var userScrolled by remember(conversationId) { mutableStateOf(false) }
+    LaunchedEffect(dragged) { if (dragged) userScrolled = true }
 
     Scaffold(
         containerColor = LocalChatColors.current.background,
@@ -152,11 +161,17 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState,
+            // Reversed: anchored at the bottom, so bubbles that grow after layout (Markdown) never hide the newest.
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, reverseLayout = true,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                itemsIndexed(bubbles, key = { _, it -> it.id }) { index, item ->
-                    if (index > 0) Separator(Modifier.padding(bottom = 14.dp))
+                item(key = "typing") {
+                    if (typing) Text("${prof?.name ?: "Hermes"} is typing…", style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(4.dp))
+                }
+                itemsIndexed(newestFirst, key = { _, it -> it.id }) { index, item ->
+                    if (index < newestFirst.size - 1) Separator(Modifier.padding(bottom = 14.dp))
                     if (item.card != null) {
                         CardBubble(item, item.card, enabled = !state.busy) { value -> vm.answerCard(serverId, profile, item, value) }
                     } else {
@@ -167,10 +182,15 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                     }
                     Spacer(Modifier.height(10.dp))
                 }
-                item {
-                    if (typing) Text("${prof?.name ?: "Hermes"} is typing…", style = MaterialTheme.typography.bodyMedium,
-                        fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(4.dp))
+                item(key = "older") {
+                    // At the top: scrolling up to it (or tapping it) fetches the previous page from Hermes.
+                    if (!olderDone && bubbles.isNotEmpty()) {
+                        LaunchedEffect(bubbles.firstOrNull()?.id, userScrolled) {
+                            if (userScrolled) vm.loadOlder(serverId, profile, conversationId)
+                        }
+                        androidx.compose.material3.TextButton(onClick = { vm.loadOlder(serverId, profile, conversationId) },
+                            modifier = Modifier.fillMaxWidth()) { Text("Load older messages") }
+                    }
                 }
             }
             sheetFor?.let { item ->

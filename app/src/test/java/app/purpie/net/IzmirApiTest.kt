@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -176,6 +177,16 @@ class IzmirApiTest {
         assertEquals("Merhaba", message["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals("Home", out.events.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
         assertEquals(listOf("c1"), out.typing)
+
+        // What the cache stores is the raw answer (still sealed); it opens later for display.
+        val raw = api.syncRaw("default", 0, 0)
+        val events = raw["events"]!!.jsonArray.map { it.jsonObject }
+        assertTrue("stored bodies stay encrypted", !raw.toString().contains("Merhaba"))
+        val conversations = events.filter { it["kind"]!!.jsonPrimitive.content == "conversation" }.map { it["data"]!!.jsonObject }
+        val messages = events.filter { it["kind"]!!.jsonPrimitive.content == "message" }.map { it["data"]!!.jsonObject }
+        val opened = api.openStored(conversations, messages)
+        assertEquals("Home", opened.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
+        assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
     }
 
     /** An answer without Izmir's signature is refused; a phone clock far off is corrected once. */

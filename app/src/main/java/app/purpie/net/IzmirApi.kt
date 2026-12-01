@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -356,9 +357,34 @@ class IzmirApi(
     }
 
     /** Events of one profile after [cursor], opened; waits up to [wait] seconds for new ones. */
-    suspend fun sync(profile: String, cursor: Long, wait: Int): SyncOut {
-        val answer = json.parseToJsonElement(call("GET", "${p(profile)}/sync?cursor=$cursor&wait=$wait")).jsonObject
+    suspend fun sync(profile: String, cursor: Long, wait: Int): SyncOut = openSync(syncRaw(profile, cursor, wait))
+
+    /** A sync answer as Izmir sent it (bodies and titles still encrypted), for the local cache. */
+    suspend fun syncRaw(profile: String, cursor: Long, wait: Int): JsonObject =
+        json.parseToJsonElement(call("GET", "${p(profile)}/sync?cursor=$cursor&wait=$wait")).jsonObject
+
+    /** Open a raw sync answer (fetching new keys first if it names one this phone lacks). */
+    suspend fun openSync(answer: JsonObject): SyncOut {
         ensureKeys(answer)
         return json.decodeFromJsonElement(SyncOut.serializer(), openEvents(answer))
+    }
+
+    /** One page of conversations, newest activity first, as Izmir sent it: {conversations, more}. */
+    suspend fun conversationsPage(profile: String, before: String = "", limit: Int = 50): JsonObject =
+        json.parseToJsonElement(call("GET", "${p(profile)}/conversations?limit=$limit" +
+            (if (before.isNotEmpty()) "&before=$before" else ""))).jsonObject
+
+    /** One page of a conversation's messages, newest first, as Izmir sent it: {messages, more}. */
+    suspend fun messagesPage(profile: String, conversationId: String, before: String = "", limit: Int = 50): JsonObject =
+        json.parseToJsonElement(call("GET", "${p(profile)}/conversations/$conversationId/messages?limit=$limit" +
+            (if (before.isNotEmpty()) "&before=$before" else ""))).jsonObject
+
+    /** Wire conversations and messages (e.g. from the cache or a page) as sync events, opened for display. */
+    suspend fun openStored(conversations: List<JsonObject>, messages: List<JsonObject>): List<Event> {
+        val events = buildJsonArray {
+            conversations.forEach { add(buildJsonObject { put("seq", 0); put("kind", "conversation"); put("data", it) }) }
+            messages.forEach { add(buildJsonObject { put("seq", 0); put("kind", "message"); put("data", it) }) }
+        }
+        return openSync(buildJsonObject { put("events", events); put("cursor", 0) }).events
     }
 }

@@ -12,6 +12,8 @@ Hermes.
 - **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
   sending, per-reply statistics.
 - **Background notifications** for replies and approvals (Settings → Notifications).
+- **Chats stored on the phone, still encrypted** as received: they open at once and can be read offline. The
+  newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
 - Device keys held in the Android Keystore hardware: they sign every call and receive the encryption keys.
 
 **Status:** early development.

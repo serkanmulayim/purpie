@@ -17,6 +17,14 @@ import androidx.lifecycle.viewModelScope
 import app.purpie.data.ChatItem
 import app.purpie.data.ChatPalette
 import app.purpie.data.Address
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import app.purpie.data.ChatCache
 import app.purpie.data.ConversationUi
 import app.purpie.data.Delivery
 import app.purpie.data.NotifyPrefs
@@ -104,6 +112,8 @@ data class UiState(
     val busy: Boolean = false, // long operation running
     val error: String? = null, // last error to show
     val connectionTest: String? = null, // result of the last "Test connection"
+    val cacheLimit: Int = Prefs.DEFAULT_CACHE_LIMIT, // messages kept per chat on the phone
+    val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
 )
 
 /** Largest file the app uploads (Izmir accepts up to 25 MB). */
@@ -151,6 +161,8 @@ fun chatKey(serverId: String, profile: String) = "$serverId/$profile"
 /** App logic: pairing, servers and profiles, messaging, the outbox and the foreground sync loops. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app) // persisted servers and outbox
+    private val cache = ChatCache(app) // chats on the phone, still encrypted (envelopes as received)
+    private val loadingOlder = mutableSetOf<String>() // conversations fetching an older page now
     private val _state = MutableStateFlow(UiState()) // backing state
     val state: StateFlow<UiState> = _state // observed by the UI
 
@@ -171,12 +183,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val remembered = prefs.selectedServer()?.takeIf { id -> saved.any { it.id == id } } ?: saved.firstOrNull()?.id
             val notify = prefs.notify()
             val palette = prefs.palette()
+            val cacheLimit = prefs.cacheLimit()
             if (notify.background && foreground) NotifierService.start(getApplication())
             _state.update { st ->
                 st.copy(loaded = true, servers = saved.map { it.toUi() }, selectedServerId = remembered,
-                    notify = notify, palette = palette,
+                    notify = notify, palette = palette, cacheLimit = cacheLimit,
                     screen = if (saved.isEmpty()) Screen.AddServer() else Screen.Home)
             }
+            saved.forEach { s -> restoreFromCache(s.id) }
             outbox.forEach { o -> addLocal(o.serverId, o.profile, o.conversationId, o.id, o.text, Delivery.SENDING) }
             if (foreground) startSync()
         }
@@ -229,6 +243,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateServer(serverId) { s -> s.copy(profiles = s.profiles.map { if (it.id == profile) change(it) else it }) }
 
     /** Update one profile's chats. */
+    /** Show a server's cached chats at once (opened for display only) and continue syncing from its cursor. */
+    private suspend fun restoreFromCache(serverId: String) {
+        val api = apis[serverId] ?: return
+        val known = withContext(Dispatchers.IO) { cache.profileList(serverId) }
+        if (known.isNotEmpty()) updateServer(serverId) { s ->
+            s.copy(profiles = known.map { (id, name) -> s.profile(id) ?: ProfileUi(id, name) })
+        }
+        for (profile in withContext(Dispatchers.IO) { cache.profiles(serverId) }) {
+            val stored = withContext(Dispatchers.IO) { cache.load(serverId, profile) }
+            val key = chatKey(serverId, profile)
+            stored.cursor?.let { cursors[key] = it; app.purpie.data.AppState.cursors[key] = it }
+            runCatching { api.openStored(stored.conversations, stored.messages) }
+                .onSuccess { events -> updateChats(serverId, profile) { it.apply(events) } }
+        }
+    }
+
+    /** First start of a profile on this phone (or after Clear cache): the latest cursor, the conversation list and
+     *  the latest page of each chat, instead of replaying the whole history. */
+    private suspend fun freshStart(serverId: String, profile: String, api: IzmirApi): Long {
+        val latest = api.syncRaw(profile, -1, 0)["cursor"]!!.jsonPrimitive.long
+        var before = ""
+        val conversations = mutableListOf<JsonObject>()
+        do {
+            val page = api.conversationsPage(profile, before)
+            val list = page["conversations"]!!.jsonArray.map { it.jsonObject }
+            conversations += list
+            before = list.lastOrNull()?.get("id")?.jsonPrimitive?.content ?: ""
+        } while (page["more"]?.jsonPrimitive?.booleanOrNull == true && before.isNotEmpty())
+        withContext(Dispatchers.IO) { cache.saveConversations(serverId, profile, JsonArray(conversations)) }
+        val limit = _state.value.cacheLimit
+        val messages = mutableListOf<JsonObject>()
+        for (c in conversations) {
+            val id = c["id"]!!.jsonPrimitive.content
+            val page = api.messagesPage(profile, id, limit = minOf(limit, 50))
+            val list = page["messages"]!!.jsonArray.map { it.jsonObject }
+            messages += list.reversed()
+            if (page["more"]?.jsonPrimitive?.booleanOrNull != true) markOlderDone(serverId, profile, id)
+            withContext(Dispatchers.IO) { cache.saveMessages(serverId, profile, JsonArray(list), limit) }
+        }
+        withContext(Dispatchers.IO) { cache.saveCursor(serverId, profile, latest) }
+        val events = api.openStored(conversations, messages)
+        updateChats(serverId, profile) { it.apply(events) }
+        return latest
+    }
+
+    /** Remember that a conversation's oldest message is loaded (nothing older to fetch). */
+    private fun markOlderDone(serverId: String, profile: String, conversationId: String) =
+        _state.update { it.copy(olderDone = it.olderDone + "$serverId/$profile/$conversationId") }
+
+    /** Fetch the page of messages older than the oldest one shown (while scrolling up). Pages within the
+     *  per-chat limit are cached; older ones stay in memory while the chat is open. */
+    fun loadOlder(serverId: String, profile: String, conversationId: String) {
+        val token = "$serverId/$profile/$conversationId"
+        if (token in _state.value.olderDone || !loadingOlder.add(token)) return
+        viewModelScope.launch {
+            try {
+                val api = apis[serverId] ?: return@launch
+                val oldest = _state.value.chats[chatKey(serverId, profile)]?.itemsOf(conversationId)
+                    ?.firstOrNull { it.delivery != Delivery.SENDING }?.id ?: ""
+                val page = api.messagesPage(profile, conversationId, oldest)
+                val list = page["messages"]!!.jsonArray.map { it.jsonObject }
+                withContext(Dispatchers.IO) { cache.saveMessages(serverId, profile, JsonArray(list), _state.value.cacheLimit) }
+                val events = api.openStored(emptyList(), list.reversed())
+                updateChats(serverId, profile) { it.apply(events) }
+                if (page["more"]?.jsonPrimitive?.booleanOrNull != true || list.isEmpty()) markOlderDone(serverId, profile, conversationId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // offline or refused: the user can scroll up again later
+            } finally {
+                loadingOlder.remove(token)
+            }
+        }
+    }
+
+    /** Leaving a chat: keep only its newest messages (the per-chat limit) in memory, like on disk. */
+    private fun trimChat(serverId: String, profile: String, conversationId: String) {
+        val limit = _state.value.cacheLimit
+        updateChats(serverId, profile) { chats ->
+            val items = chats.messages[conversationId] ?: return@updateChats chats
+            if (items.size <= limit) return@updateChats chats
+            val keep = items.values.sortedByDescending { it.order }.take(limit).associateBy { it.id }
+            chats.copy(messages = chats.messages + (conversationId to keep))
+        }
+        _state.update { it.copy(olderDone = it.olderDone - "$serverId/$profile/$conversationId") }
+    }
+
+    /** Change how many messages per chat stay on the phone. */
+    fun setCacheLimit(limit: Int) {
+        _state.update { it.copy(cacheLimit = limit) }
+        viewModelScope.launch {
+            prefs.saveCacheLimit(limit)
+            withContext(Dispatchers.IO) { cache.trimAll(limit) }
+        }
+    }
+
+    /** Delete every chat stored on the phone; they are fetched again from Hermes (the latest pages). */
+    fun clearCache() = task {
+        withContext(Dispatchers.IO) { cache.clear() }
+        cursors.clear()
+        app.purpie.data.AppState.cursors.clear()
+        _state.update { it.copy(chats = emptyMap(), olderDone = emptySet(), connectionTest = "✓ Cache cleared") }
+        if (foreground) startSync()
+    }
+
+    /** Delete what this phone holds for one server: cached chats, sync positions, its notifications. */
+    private suspend fun dropServerData(serverId: String) {
+        withContext(Dispatchers.IO) { cache.deleteServer(serverId) }
+        cursors.keys.removeAll { it.startsWith("$serverId/") }
+        app.purpie.data.AppState.cursors.keys.removeAll { it.startsWith("$serverId/") }
+        Notifications.clearChats(getApplication())
+        _state.update { s -> s.copy(chats = s.chats.filterKeys { !it.startsWith("$serverId/") },
+            olderDone = s.olderDone.filterNot { it.startsWith("$serverId/") }.toSet()) }
+    }
+
     private fun updateChats(serverId: String, profile: String, change: (ServerChats) -> ServerChats) {
         val key = chatKey(serverId, profile)
         _state.update { s -> s.copy(chats = s.chats + (key to change(s.chats[key] ?: ServerChats()))) }
@@ -244,7 +373,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissError() = _state.update { it.copy(error = null) }
 
     /** Navigate. */
-    fun go(screen: Screen) = _state.update { it.copy(screen = screen, connectionTest = null) }
+    fun go(screen: Screen) {
+        val from = _state.value.screen
+        _state.update { it.copy(screen = screen, connectionTest = null) }
+        if (from is Screen.Chat && from != screen) trimChat(from.serverId, from.profile, from.conversationId)
+    }
 
     /** Choose the app's color design. */
     fun setPalette(p: ChatPalette) {
@@ -356,6 +489,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (old != null) {
             stopServer(old.id)
             deleteDeviceKeys(old)
+            dropServerData(old.id) // a new pairing starts from Hermes again
         }
         saved = saved.filterNot { it.id == server.id } + server
         prefs.saveServers(saved)
@@ -388,6 +522,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun forgetServer(serverId: String) = task {
         stopServer(serverId)
         saved.firstOrNull { it.id == serverId }?.let(::deleteDeviceKeys)
+        dropServerData(serverId)
         apis.remove(serverId)
         cursors.keys.removeAll { it.startsWith("$serverId/") }
         saved = saved.filterNot { it.id == serverId }
@@ -608,7 +743,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val rejected = e is ApiException && e.code == 401
                 updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
                     profiles = s.profiles.map { it.copy(online = false, problem = problem) }) }
-                if (rejected) return // nothing to retry until the phone is paired again
+                if (rejected) {
+                    dropServerData(serverId) // revoked: nothing of it stays on the phone
+                    return // nothing to retry until the phone is paired again
+                }
                 failures++
                 delay(listOf(2_000L, 5_000L, 10_000L, 30_000L)[minOf(failures - 1, 3)])
             }
@@ -618,6 +756,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Show the server's current profiles; start loops for new ones and stop loops of removed ones. */
     private fun applyProfiles(serverId: String, list: List<ProfileOut>) {
         val ids = list.map { it.id }.toSet()
+        viewModelScope.launch(Dispatchers.IO) { cache.saveProfiles(serverId, list.map { it.id to it.name }) }
         updateServer(serverId) { s ->
             s.copy(profiles = list.map { p -> s.profile(p.id)?.copy(name = p.name) ?: ProfileUi(p.id, p.name) })
         }
@@ -644,7 +783,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     needInfo = false
                 }
                 flush(serverId, profile)
-                val out = api.sync(profile, cursors[key] ?: 0L, if (more) 0 else 25)
+                if (cursors[key] == null) cursors[key] = freshStart(serverId, profile, api)
+                val raw = api.syncRaw(profile, cursors[key]!!, if (more) 0 else 25)
+                val rawCursor = raw["cursor"]!!.jsonPrimitive.long
+                withContext(Dispatchers.IO) {
+                    cache.saveEvents(serverId, profile, raw["events"]!!.jsonArray, rawCursor, _state.value.cacheLimit)
+                }
+                val out = api.openSync(raw)
                 cursors[key] = out.cursor
                 app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
                 more = out.more

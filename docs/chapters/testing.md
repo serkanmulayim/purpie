@@ -33,6 +33,9 @@ from outside an app store until that protection is turned off. The phone reaches
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
 - **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to download it.
 - Long-press a chat to rename or delete it.
+- Close Purpie, stop Hermes, open Purpie: the chats still open (stored on the phone).
+- In a long chat, scroll up: older messages load from Hermes.
+- Settings → Chats on this phone: change the messages kept per chat, or clear them (they load again).
 - Stop Hermes, send (stays Sending), start Hermes: it is delivered by itself.
 - Turn on background notifications, leave the app before a reply: it arrives as a notification that opens the chat.
 

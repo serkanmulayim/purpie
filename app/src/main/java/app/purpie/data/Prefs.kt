@@ -35,7 +35,8 @@ data class OutboxItem(
 /** Small persisted state: paired servers and the outbox. */
 class Prefs(private val context: Context) {
     private val serversKey = stringPreferencesKey("servers") // JSON list of SavedServer
-    private val outboxKey = stringPreferencesKey("outbox") // JSON list of OutboxItem
+    private val outboxKey = stringPreferencesKey("outbox") // JSON list of OutboxItem, sealed with the Keystore key
+    private val cacheLimitKey = stringPreferencesKey("cache_limit") // messages kept per chat on the phone
     private val selectedKey = stringPreferencesKey("selected_server") // Hermes shown on Home
     private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
     private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background" flags as 0/1
@@ -84,13 +85,29 @@ class Prefs(private val context: Context) {
         context.store.edit { if (id == null) it.remove(selectedKey) else it[selectedKey] = id }
     }
 
-    /** Messages waiting to be sent. */
-    suspend fun outbox(): List<OutboxItem> =
-        context.store.data.first()[outboxKey]?.let { runCatching { IzmirApi.json.decodeFromString<List<OutboxItem>>(it) }.getOrNull() }
-            ?: emptyList()
+    /** Messages waiting to be sent (sealed on disk; an older plain list is still read, and sealed on the next save). */
+    suspend fun outbox(): List<OutboxItem> {
+        val stored = context.store.data.first()[outboxKey] ?: return emptyList()
+        val text = Secrets.open(stored) ?: stored
+        return runCatching { IzmirApi.json.decodeFromString<List<OutboxItem>>(text) }.getOrNull() ?: emptyList()
+    }
 
-    /** Replace the outbox. */
+    /** Replace the outbox, sealed with the Keystore key (it holds message text). */
     suspend fun saveOutbox(list: List<OutboxItem>) {
-        context.store.edit { it[outboxKey] = IzmirApi.json.encodeToString(list) }
+        context.store.edit { it[outboxKey] = Secrets.seal(IzmirApi.json.encodeToString(list)) }
+    }
+
+    /** Messages kept per chat on the phone. */
+    suspend fun cacheLimit(): Int =
+        context.store.data.first()[cacheLimitKey]?.toIntOrNull()?.takeIf { it in CACHE_LIMITS } ?: DEFAULT_CACHE_LIMIT
+
+    /** Save the messages kept per chat. */
+    suspend fun saveCacheLimit(limit: Int) {
+        context.store.edit { it[cacheLimitKey] = limit.toString() }
+    }
+
+    companion object {
+        const val DEFAULT_CACHE_LIMIT = 500 // messages kept per chat unless changed in Settings
+        val CACHE_LIMITS = listOf(100, 500, 1000) // choices in Settings
     }
 }

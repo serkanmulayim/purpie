@@ -190,6 +190,21 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
         Section("Chat colors")
         ChatPalette.entries.forEach { option -> PaletteRow(option, state.palette == option) { vm.setPalette(option) } }
         HorizontalDivider(Modifier.padding(top = 8.dp))
+        Section("Chats on this phone")
+        Note("Purpie keeps the newest messages of each chat on the phone, still encrypted as received, so chats open " +
+            "at once and can be read offline. Older messages load from Hermes while you scroll up.")
+        Note("Messages kept per chat:")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.purpie.data.Prefs.CACHE_LIMITS.forEach { n ->
+                androidx.compose.material3.FilterChip(selected = state.cacheLimit == n, onClick = { vm.setCacheLimit(n) },
+                    label = { Text(n.toString()) })
+            }
+        }
+        OutlinedButton(onClick = { vm.clearCache() }, enabled = !state.busy,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Clear cached chats") }
+        Note("Deletes the chats stored on this phone; they are fetched again from Hermes.")
+        TestResult(state)
+        HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("Notifications")
         val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { } // Android 13+ asks once
