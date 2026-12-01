@@ -122,29 +122,39 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             "hermes gateway restart\nhermes izmir pair",
             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        Section("2 · Pairing code")
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = {
-                val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
-                com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
-                    .addOnSuccessListener { code -> code.rawValue?.let { pairing = it } }
-                    .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Paste the text instead.") }
-            }) { Text("Scan QR code") }
-        }
-        OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("…or paste the pairing text (izmir1.…)") },
+        Section("2 · Name in this app (optional)")
+        OutlinedTextField(name, { name = it }, label = { Text("e.g. Home (default: the address)") },
+            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        Section("3 · Scan the QR code")
+        Note("Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: the phone " +
+            "pairs as soon as the scan succeeds.")
+        Button(onClick = {
+            val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+                .addOnSuccessListener { code ->
+                    val text = code.rawValue ?: return@addOnSuccessListener
+                    pairing = text
+                    val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
+                    when {
+                        scanned == null -> vm.showError("This QR is not an Izmir pairing code.")
+                        scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 4.")
+                        else -> vm.pair(text, "", port, name, repairId) // everything needed is in the QR
+                    }
+                }
+                .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 4.") }
+        }, enabled = !state.busy, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Scan QR code") }
+        Section("4 · Or enter it by hand")
+        Note("Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or this " +
+            "phone reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
+        OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (izmir1.…)") },
             minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         if (pairing.isNotBlank()) {
             Note(parsed.fold(
                 onSuccess = { p -> if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below." },
                 onFailure = { e -> "✗ ${e.message}" }))
         }
-        Section("3 · Address (only if needed)")
-        Note("Leave empty to use the address in the code. Fill in when the code has none, or this phone reaches Hermes " +
-            "another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
         AddressFields(host, port, onHost = { host = it }, onPort = { port = it })
-        OutlinedTextField(name, { name = it }, label = { Text("Name in this app (optional), e.g. Home") },
-            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
                 val target = host.ifBlank { parsed.getOrNull()?.address ?: "" }

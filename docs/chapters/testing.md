@@ -11,7 +11,8 @@ Izmir must be set up on the Hermes machine first ([Izmir setup](https://github.c
 
 ## 1. Emulator
 
-The emulator can't scan the terminal: paste the pairing text from `hermes izmir pair`, e.g. with
+The emulator can't scan the terminal: in **Or enter it by hand**, paste the pairing text from `hermes izmir pair`
+(and the address below it), e.g. with
 `adb shell input text '<text>'`.
 
 | Hermes runs | Do | Address, Port in Purpie |

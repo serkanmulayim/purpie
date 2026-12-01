@@ -19,7 +19,8 @@ Hermes.
 ## Get started
 
 1. On the Hermes machine, set up Izmir: [Izmir install](https://github.com/serkanmulayim/izmir#install).
-2. In Purpie: **Add a Hermes** → **Scan QR code** (or paste the pairing text) → **Pair**.
+2. In Purpie: **Add a Hermes** → **Scan QR code**; it pairs as soon as the scan succeeds. Without a camera, paste
+   the text printed under the QR in **Or enter it by hand** (with the address if needed) and tap **Pair**.
 
 The phone must reach Izmir's address (same network, Tailscale or an SSH tunnel). Emulator and phone details:
 [testing](docs/chapters/testing.md).
