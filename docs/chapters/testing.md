@@ -6,6 +6,7 @@
 - [2. Phone](#2-phone)
 - [3. What to try](#3-what-to-try)
 - [4. Troubleshooting](#4-troubleshooting)
+- [5. Automated tests](#5-automated-tests)
 
 Izmir must be set up on the Hermes machine first ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md)).
 
@@ -52,5 +53,17 @@ from outside an app store until that protection is turned off. The phone reaches
 | "The answer was not signed by your Izmir" | Something else answers at that address, or the Izmir was reset: check the address, or pair again |
 | "🔒 This message could not be decrypted" | Changed on the way, or an unknown key: pair again if it repeats |
 | Grey dot | Hermes not reachable; the reason is shown on Home |
+
+## 5. Automated tests
+
+From the repo root, with no emulator, phone or Hermes needed:
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+They cover the crypto against Izmir's shared test vectors (`app/src/test/resources/izmir-vectors.json`), signed
+requests and responses, certificate pinning, addresses, sync and statistics. After a protocol change in Izmir, copy
+its `tests/vectors.json` over that file first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 
 [← Docs index](../index.md)
