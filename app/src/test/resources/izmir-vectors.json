@@ -86,6 +86,19 @@
     "pairing_text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc",
     "tls_fingerprint": "yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc"
   },
+  "passphrase": {
+    "passphrase": "  \u00c7ok gizli parola \ufb01 7 ",
+    "normalized": "\u00c7ok gizli parola fi 7",
+    "salt": "dcdddedfe0e1e2e3e4e5e6e7e8e9eaeb",
+    "iterations": 600000,
+    "key": "6a4991d9cdd4ee462293ba5d8f18cda9c9ef2dbb0f71013b38c7e280e5ad53ce",
+    "api_token": "sNwC0SiC-IcVo4nanYemGMD79cDqsVcA8LMm59_RtXk",
+    "req_key": "ec333324356b816f3fde00b0075f7241fcff754709ee1f8c2929ec402bef5221",
+    "resp_key": "d34ae94aebccc1e0f1291012ad0fc1c43633d15e7652b0c2c1915ee36c1fdce4",
+    "req_box": "goOEhYaHiImKi4yNFsyfeDHyqGXlhKj3knfP0BoMwGuXQYNGRGa-nm83qpzNtFE5eabrqW4fzuMPTFw4LNwbDsfxNKQDC9o5QCwk30tDDk_JlMU76vMQ1qCfypaqWgYkgSNTOlbx7-NYnRW_2zhH-NCVKJvrRNAGA0_hrox8xFX_HHzbQCuC0JgUoai8GRZz3VwRIrkb55TH2nwnEF2nIUFwhD_oc-bRCuNBNuZq4v3qvnkAVbOaa-EGShKLAsZSKaldiMLnQslRHGi8B_Kx2TtKgFS_1vjvlw-l9cvOrOeGwuxAAx_9QaD8XH6wCDEHjSmeL7zCDAHE7cZEyviM-Ea3GvAhJWYcwl_Wn28rZct_",
+    "resp_box": "jI2Oj5CRkpOUlZaXbM4vngSRtQyY04kfeMNbz0_e1U8ieWWGAqWJ1IyjDCu0C6t4wg",
+    "pairing_text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucC3N3e3-Dh4uPk5ebn6Onq6w"
+  },
   "signing": {
     "sign_public": "BFae2SxCjAzdBeaOxUcPZxNVsWfDWSIfAqCCH__4ruJtciV4KsqDjcVQ3-_9Irjk1ddVvzWl27dDhousWpsSP_k",
     "server_public": "BKYvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxysz4EEtmZ5XH812sncREs8LGGXgZjEmFmVW5mVbaXts",

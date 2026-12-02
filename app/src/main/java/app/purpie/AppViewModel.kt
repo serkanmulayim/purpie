@@ -435,16 +435,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Check that [host]:[port] answers as the Izmir whose certificate is [pin] (from the pairing QR, or the paired
      * server's); result goes to [UiState.connectionTest].
      */
-    fun testConnection(host: String, port: String, pin: ByteArray?) {
+    fun testConnection(host: String, port: String, pin: ByteArray?, salt: ByteArray? = null, passphrase: String = "") {
         viewModelScope.launch {
             if (pin == null) {
                 _state.update { it.copy(connectionTest = "✗ Scan or paste the pairing code first.") }
                 return@launch
             }
+            if (salt != null && passphrase.isBlank()) {
+                _state.update { it.copy(connectionTest = "✗ This Hermes has a pairing passphrase: enter it first.") }
+                return@launch
+            }
             _state.update { it.copy(connectionTest = "Testing…") }
+            val token = salt?.let { withContext(Dispatchers.Default) { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, it)) } }
             val text = Address.url(host, port).fold(
                 onSuccess = { clean ->
-                    runCatching { IzmirApi(clean, null, http = IzmirApi.pinned(pin)).health() }.fold(
+                    runCatching { IzmirApi(clean, null, http = IzmirApi.pinned(pin), token = token).health() }.fold(
                         onSuccess = { (ms, compat) -> "✓ Izmir server reachable ($ms ms)" +
                             (compat.notice?.let { "\n⚠ $it" } ?: "") },
                         onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
@@ -457,18 +462,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Pair with a pairing text (QR content from `hermes izmir pair`), or pair [repairId] again; selects it. The
      * address comes from the QR unless [host] is filled in (the QR has none when Izmir does not know it).
+     * [passphrase]: typed by the user when the QR says this Izmir has a pairing passphrase.
      */
-    fun pair(pairingText: String, host: String, port: String, name: String, repairId: String? = null) = task {
+    fun pair(pairingText: String, host: String, port: String, name: String, repairId: String? = null,
+             passphrase: String = "") = task {
         val pairing = IzmirCrypto.parsePairing(pairingText)
+        val psk = pairing.salt?.let { salt ->
+            if (passphrase.isBlank()) throw IllegalArgumentException("This Hermes has a pairing passphrase: enter it, then tap Pair.")
+            withContext(Dispatchers.Default) { IzmirCrypto.passphraseKey(passphrase, salt) }
+        } ?: ByteArray(0)
         val clean = (if (host.isNotBlank()) Address.url(host, port) else if (pairing.address.isNotBlank())
             Address.url(pairing.address, Address.DEFAULT_PORT.toString())
         else Result.failure(IllegalArgumentException("This code has no address: enter the Hermes machine's address."))
             ).getOrThrow()
         val client = IzmirApi.pinned(pairing.tlsPin) // trust only the certificate named in the QR
-        IzmirApi(clean, http = client).health()
+        val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
+        IzmirApi(clean, http = client, token = token).health()
         val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID()) // new hardware-held keys
         val paired = try {
-            IzmirApi(clean, http = client).pair(pairing, Build.MODEL ?: "Android phone", device)
+            IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk)
         } catch (e: Exception) {
             device.delete()
             throw e

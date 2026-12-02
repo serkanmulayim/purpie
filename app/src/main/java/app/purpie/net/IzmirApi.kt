@@ -91,6 +91,7 @@ class IzmirApi(
     private val keyring: Keyring? = null, // this phone's keys; null before pairing (calls are then unsigned)
     private val onKeysChanged: () -> Unit = {}, // persist the keyring after a rotation
     private val http: OkHttpClient = shared, // HTTP client (tests pass their own)
+    private val token: String? = null, // before pairing, when Izmir has a passphrase: the token derived from it
 ) {
     companion object {
         /** The Izmir protocol this app speaks (sent on every call as X-Izmir-Protocol). */
@@ -100,7 +101,7 @@ class IzmirApi(
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
         private val jsonType = "application/json".toMediaType() // request content type
-        private val unsigned = setOf("/v1/health", "/v1/pair") // the only calls without request signing
+        private val unsigned = setOf("/v1/pair") // the only call a paired app never signs (health is signed too)
         private val clockOffsets = ConcurrentHashMap<String, Long>() // base URL → Izmir's clock minus the phone's (s)
 
         /** Base client; read timeout above the 25 s long-poll. Servers get a pinned copy ([pinned]). */
@@ -150,6 +151,7 @@ class IzmirApi(
         val url = (baseUrl + path).toHttpUrl()
         val builder = Request.Builder().url(url).method(method, body).header("X-Izmir-Protocol", PROTOCOL.toString())
         val nonce = IzmirCrypto.newNonce()
+        if (ring == null && token != null) builder.header("X-Izmir-Token", token)
         if (ring != null) {
             val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
             val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
@@ -161,6 +163,8 @@ class IzmirApi(
             val out = resp.body.bytes()
             if (ring == null) return resp.code to out
             val signature = resp.header("X-Izmir-Signature") ?: ""
+            // An Izmir from before signed health checks answers health unsigned: accepted for health only.
+            if (signature.isEmpty() && url.encodedPath == "/v1/health" && resp.code == 200) return resp.code to out
             if (!IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, resp.code, out), signature)) {
                 throw IOException("The answer was not signed by your Izmir (HTTP ${resp.code}). Check the address.")
             }
@@ -198,9 +202,13 @@ class IzmirApi(
         return (System.nanoTime() - start) / 1_000_000 to compat
     }
 
-    /** Pairing handshake with the code and server key from a pairing QR and this phone's new [device] keys. */
-    suspend fun pair(pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys): PairResult {
-        val hs = IzmirCrypto.Handshake(pairing)
+    /**
+     * Pairing handshake with the code and server key from a pairing QR and this phone's new [device] keys; [psk]: the
+     * passphrase key when the QR asks for a passphrase.
+     */
+    suspend fun pair(pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys,
+                     psk: ByteArray = ByteArray(0)): PairResult {
+        val hs = IzmirCrypto.Handshake(pairing, psk = psk)
         val req = hs.request(deviceName, device).toString().toRequestBody(jsonType)
         val answer = json.parseToJsonElement(call("POST", "/v1/pair", req)).jsonObject
         val ring = try {

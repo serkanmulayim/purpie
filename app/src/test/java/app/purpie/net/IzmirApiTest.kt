@@ -33,6 +33,8 @@ class IzmirApiTest {
     private val seen = mutableListOf<RecordedRequest>() // requests, in order
     private var skewSeconds = 0L // the fake server's clock minus the real one
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
+    private var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    private val healthJson = """{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}""" // health answer
 
     /** Start the fake server. */
     @Before
@@ -131,6 +133,7 @@ class IzmirApiTest {
         val (code, answer) = when {
             kotlin.math.abs(now - h["X-Izmir-Time"]!!.toLong()) > 300 ->
                 401 to """{"error":{"code":"bad_time","message":"clock"},"server_time":$now}"""
+            request.url.encodedPath == "/v1/health" -> 200 to healthJson
             request.url.encodedPath == "/v1/keys" -> 200 to wrappedKeys().toString()
             request.url.encodedPath == "/v1/profiles" -> 200 to """{"profiles":[{"id":"default","name":"Home"}]}"""
             request.url.encodedPath == "/v1/p/default/sync" -> 200 to syncAnswer()
@@ -146,7 +149,13 @@ class IzmirApiTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 seen += request
-                return if (request.url.encodedPath == "/v1/pair") pairAnswer(request) else signedAnswer(request)
+                val unsignedHealth = request.url.encodedPath == "/v1/health" &&
+                    (request.headers["X-Izmir-Device"] == null || oldIzmir)
+                return when {
+                    request.url.encodedPath == "/v1/pair" -> pairAnswer(request)
+                    unsignedHealth -> ok(healthJson)
+                    else -> signedAnswer(request)
+                }
             }
         }
     }
@@ -204,6 +213,25 @@ class IzmirApiTest {
         assertEquals(2L, api.sync("default", 0, 0).cursor)
         val (refused, retried) = seen.takeLast(2).map { it.headers["X-Izmir-Time"]!!.toLong() }
         assertTrue("retried with Izmir's clock", retried - refused in 3590L..3610L)
+    }
+
+    /** Before pairing, health and pair carry the passphrase token; a paired app signs health (an older Izmir may answer
+     * it unsigned), and never sends the token. */
+    @Test
+    fun tokenBeforePairingSignedHealthAfter() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val fresh = IzmirApi(base(), null, token = "tok")
+        fresh.health()
+        val paired = fresh.pair(text, "Pixel", SoftwareDeviceKeys())
+        assertEquals(listOf("tok", "tok"), seen.map { it.headers["X-Izmir-Token"] })
+        assertEquals(null, seen[0].headers["X-Izmir-Signature"])
+        val api = IzmirApi(base(), paired.keyring)
+        assertEquals(Compat.OK, api.health().second)
+        assertEquals("d1", seen.last().headers["X-Izmir-Device"])
+        assertEquals(null, seen.last().headers["X-Izmir-Token"])
+        oldIzmir = true
+        assertEquals(Compat.OK, api.health().second) // unsigned health answer from an Izmir before signed health
     }
 
     /** A wrong code gives the server's message; a bare 401 gets a plain explanation. */

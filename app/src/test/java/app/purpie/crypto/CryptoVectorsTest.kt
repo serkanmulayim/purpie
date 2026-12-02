@@ -146,6 +146,44 @@ class CryptoVectorsTest {
         assertThrows(CryptoException::class.java) { IzmirCrypto.parsePairing("hello") }
     }
 
+    /** With a passphrase: the QR carries its salt; its key (PBKDF2, NFKC, trimmed) is mixed into both pairing keys. */
+    @Test
+    fun pairingWithPassphrase() {
+        val p = v["pairing"]!!.jsonObject
+        val pp = v["passphrase"]!!.jsonObject
+        val text = IzmirCrypto.parsePairing(pp.s("pairing_text"))
+        assertArrayEquals(hex(pp.s("salt")), text.salt)
+        assertEquals("ABCD-EFGH", text.code)
+        assertEquals(p.s("tls_fingerprint"), IzmirCrypto.b64e(text.tlsPin))
+        assertEquals(null, IzmirCrypto.parsePairing(p.s("pairing_text")).salt) // no passphrase: no salt
+        assertEquals(IzmirCrypto.PASSPHRASE_ITERATIONS, pp["iterations"]!!.jsonPrimitive.content.toInt())
+        val psk = IzmirCrypto.passphraseKey(pp.s("passphrase"), text.salt!!)
+        assertArrayEquals(hex(pp.s("key")), psk)
+        assertEquals(pp.s("api_token"), IzmirCrypto.apiToken(psk))
+        assertArrayEquals(psk, IzmirCrypto.passphraseKey(pp.s("normalized"), text.salt!!))
+        val es = hex(p.s("es"))
+        val ee = hex(p.s("ee"))
+        assertArrayEquals(hex(pp.s("req_key")), IzmirCrypto.pairReqKey(es, psk))
+        assertArrayEquals(hex(pp.s("resp_key")), IzmirCrypto.pairRespKey(es, ee, psk))
+        // The handshake with the passphrase key builds Izmir's request box and opens its answer.
+        val appKeys = KeyPair(IzmirCrypto.loadPublic(IzmirCrypto.b64d(p.s("app_epk"))), IzmirCrypto.ecPrivate(p.s("app_private")))
+        val hs = IzmirCrypto.Handshake(text, appKeys, psk)
+        assertEquals(p.s("request"), String(IzmirCrypto.unseal(IzmirCrypto.pairReqKey(es, psk),
+            IzmirCrypto.b64d(pp.s("req_box")), IzmirCrypto.pairReqAad(hs.epk))))
+        val resp = hs.finish(Json.parseToJsonElement("""{"epk":"${p.s("server_epk")}","box":"${pp.s("resp_box")}"}""").jsonObject)
+        assertEquals(p.s("response"), resp.toString())
+        // A wrong passphrase can't open the answer.
+        val wrong = IzmirCrypto.Handshake(text, appKeys, IzmirCrypto.passphraseKey("wrong passphrase", text.salt!!))
+        assertThrows(CryptoException::class.java) {
+            wrong.finish(Json.parseToJsonElement("""{"epk":"${p.s("server_epk")}","box":"${pp.s("resp_box")}"}""").jsonObject)
+        }
+        // A flag this app does not know is refused with an update hint.
+        val raw = IzmirCrypto.b64d(p.s("pairing_text").removePrefix(IzmirCrypto.PAIR_PREFIX))
+        val proxy = IzmirCrypto.PAIR_PREFIX + IzmirCrypto.b64e(raw + byteArrayOf(IzmirCrypto.QR_TLS_PROXY.toByte()))
+        assertEquals("This pairing code needs a newer app; update Purpie.",
+            assertThrows(CryptoException::class.java) { IzmirCrypto.parsePairing(proxy) }.message)
+    }
+
     /** k·G on P-256 (double-and-add), to rebuild a fixed test key's public half. */
     private fun multiply(g: java.security.spec.ECPoint, k: java.math.BigInteger): java.security.spec.ECPoint {
         val curve = IzmirCrypto.p256.curve

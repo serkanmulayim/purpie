@@ -45,6 +45,10 @@ object IzmirCrypto {
     const val CHUNK_BYTES = 64 * 1024 // plaintext bytes per file chunk
     const val SEALED_CHUNK_BYTES = IV_BYTES + CHUNK_BYTES + TAG_BYTES // bytes per full encrypted chunk
     const val PAIR_PREFIX = "izmir1." // pairing text prefix
+    const val QR_TLS_PROXY = 0x01 // pairing flag: HTTPS ends at a proxy (not supported by this app yet)
+    const val QR_PASSPHRASE = 0x02 // pairing flag: pairing needs the passphrase; a 16-byte salt follows the flags
+    const val SALT_BYTES = 16 // passphrase salt
+    const val PASSPHRASE_ITERATIONS = 600_000 // PBKDF2-HMAC-SHA256 rounds, as Izmir
 
     private val random = SecureRandom() // keys and IVs
     private val json = Json { ignoreUnknownKeys = true } // pairing text and boxes
@@ -241,20 +245,45 @@ object IzmirCrypto {
         val code: String, // one-time code
         val serverKey: ByteArray, // the server's static public key (65 bytes)
         val tlsPin: ByteArray, // SHA-256 of the server's TLS certificate (the only one the app trusts)
+        val salt: ByteArray? = null, // passphrase salt; set when pairing needs the passphrase
     )
 
     /**
      * Parse a pairing text; [CryptoException] if it is not one. Format: `izmir1.` + base64url of [address length]
-     * [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes].
+     * [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes]
+     * [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with [QR_PASSPHRASE]].
      */
     fun parsePairing(text: String): PairingText {
         val t = text.trim()
         if (!t.startsWith(PAIR_PREFIX)) throw CryptoException("This is not an Izmir pairing code.")
         val raw = try { b64d(t.removePrefix(PAIR_PREFIX)) } catch (e: CryptoException) { ByteArray(0) }
         val n = if (raw.isEmpty()) -1 else raw[0].toInt() and 0xFF
-        if (n < 0 || raw.size != 1 + n + 9 + 33 + 32) throw CryptoException("This pairing code is damaged; show a new one.")
+        val base = 1 + n + 9 + 33 + 32 // bytes before the optional flags
+        if (n < 0 || raw.size < base) throw CryptoException("This pairing code is damaged; show a new one.")
+        val flags = if (raw.size > base) raw[base].toInt() and 0xFF else 0
+        if (flags and QR_PASSPHRASE.inv() != 0) throw CryptoException("This pairing code needs a newer app; update Purpie.")
+        val expected = base + if (flags == 0) 0 else 1 + SALT_BYTES
+        if (raw.size != expected) throw CryptoException("This pairing code is damaged; show a new one.")
         return PairingText(String(raw, 1, n), String(raw, 1 + n, 9), decompress(raw.copyOfRange(1 + n + 9, 1 + n + 42)),
-            raw.copyOfRange(raw.size - 32, raw.size))
+            raw.copyOfRange(base - 32, base), if (flags != 0) raw.copyOfRange(base + 1, expected) else null)
+    }
+
+    /**
+     * The pairing passphrase as a 32-byte key, as Izmir derives it: PBKDF2-HMAC-SHA256 ([PASSPHRASE_ITERATIONS]
+     * rounds) over the UTF-8 of its NFKC form without surrounding spaces. Takes about a second; call off the main thread.
+     */
+    fun passphraseKey(passphrase: String, salt: ByteArray): ByteArray {
+        val password = java.text.Normalizer.normalize(passphrase, java.text.Normalizer.Form.NFKC).trim().toByteArray()
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(password, "HmacSHA256"))
+        // One PBKDF2 block is enough: SHA-256 gives exactly the 32 bytes needed.
+        var u = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
+        val out = u.copyOf()
+        repeat(PASSPHRASE_ITERATIONS - 1) {
+            u = mac.doFinal(u)
+            for (i in out.indices) out[i] = (out[i].toInt() xor u[i].toInt()).toByte()
+        }
+        return out
     }
 
     /** A compressed P-256 point (0x02/0x03 | X) as the uncompressed 0x04 | X | Y. */
@@ -276,16 +305,20 @@ object IzmirCrypto {
     /** AAD of the pairing response. */
     fun pairRespAad(appEpk: String, serverEpk: String) = "$V|pair|resp|$appEpk|$serverEpk"
 
-    /** Key of the pairing request (only the server's static key can derive it too). */
-    fun pairReqKey(es: ByteArray) = hkdf(es, "pair-req")
+    /** The token sent with unsigned calls when Izmir has a passphrase (X-Izmir-Token); it does not reveal the passphrase. */
+    fun apiToken(psk: ByteArray): String = b64e(hkdf(psk, "api-token"))
 
-    /** Key of Izmir's pairing answer, from both shared secrets. */
-    fun pairRespKey(es: ByteArray, ee: ByteArray) = hkdf(es + ee, "pair-resp")
+    /** Key of the pairing request (only the server's static key can derive it too); [psk]: the passphrase key or empty. */
+    fun pairReqKey(es: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + psk, "pair-req")
+
+    /** Key of Izmir's pairing answer, from both shared secrets and the passphrase key (if any). */
+    fun pairRespKey(es: ByteArray, ee: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + ee + psk, "pair-resp")
 
     /** One pairing in progress: build the request, then open the response. */
     class Handshake(
         private val pairing: PairingText, // from the QR
         private val eph: KeyPair = newEcKey(), // this app's ephemeral key
+        private val psk: ByteArray = ByteArray(0), // the passphrase key ([passphraseKey]), or empty
     ) {
         val epk: String = b64e(publicBytes(eph.public)) // sent in the request
         private val es = ecdh(eph.private, loadPublic(pairing.serverKey)) // secret with the server's static key
@@ -298,14 +331,14 @@ object IzmirCrypto {
             }.toString()
             return buildJsonObject {
                 put("epk", epk)
-                put("box", b64e(seal(pairReqKey(es), inner.toByteArray(), pairReqAad(epk), iv)))
+                put("box", b64e(seal(pairReqKey(es, psk), inner.toByteArray(), pairReqAad(epk), iv)))
             }
         }
 
         /** Open the response: its JSON content {device_id, current, epk, keys}. */
         fun finish(response: JsonObject): JsonObject {
             val serverEpk = response["epk"]?.jsonPrimitive?.content ?: throw CryptoException("no server key")
-            val respKey = pairRespKey(es, ecdh(eph.private, loadPublic(b64d(serverEpk))))
+            val respKey = pairRespKey(es, ecdh(eph.private, loadPublic(b64d(serverEpk))), psk)
             val box = b64d(response["box"]?.jsonPrimitive?.content ?: "")
             return json.parseToJsonElement(String(unseal(respKey, box, pairRespAad(epk, serverEpk)))) as JsonObject
         }

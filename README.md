@@ -7,7 +7,8 @@ Android app for chatting with your own [Hermes Agent](https://github.com/NousRes
 Hermes.
 
 - **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over pinned HTTPS.
-- **QR pairing** from `hermes izmir pair`; one QR covers every profile of that Hermes.
+- **QR pairing** from `hermes izmir pair`, with the pairing passphrase when the Hermes has one; one QR covers every
+  profile of that Hermes.
 - **Several Hermes deployments** and their **profiles**, each with its own chats.
 - **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
   sending, per-reply statistics.

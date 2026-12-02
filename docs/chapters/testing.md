@@ -46,6 +46,7 @@ from outside an app store until that protection is turned off. The phone reaches
 | "Can't reach …" in the emulator | `adb reverse` was lost after an emulator restart |
 | "Unknown or expired code" | Codes last 5 minutes and work once: run `hermes izmir pair` again |
 | "Could not read the pairing request" | The QR is from another Hermes or an old run: show a new one |
+| "Wrong passphrase, or an old code" | Type the pairing passphrase again (section 3), or show a new QR: wrong tries use up the code |
 | "This is not the Izmir you paired with" | The certificate at that address differs from the QR's: check the address, or pair again |
 | "Pair again" on Home | The device was revoked |
 | "The answer was not signed by your Izmir" | Something else answers at that address, or the Izmir was reset: check the address, or pair again |

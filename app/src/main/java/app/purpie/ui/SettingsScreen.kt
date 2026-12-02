@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.purpie.AppViewModel
 import app.purpie.BuildConfig
@@ -113,6 +114,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
     var host by remember { mutableStateOf("") } // optional address override
     var port by remember { mutableStateOf(Address.DEFAULT_PORT.toString()) }
     var name by remember { mutableStateOf(repairing?.name ?: "") }
+    var passphrase by remember { mutableStateOf("") } // only when the Hermes has a pairing passphrase
     val parsed = remember(pairing) { runCatching { IzmirCrypto.parsePairing(pairing) } } // what the code says
     Page(if (repairing != null) "Pair ${repairing.name} again" else "Add a Hermes", state, onBack = if (state.servers.isEmpty()) null else ({ vm.back() })) {
         Section("1 · On the Hermes machine")
@@ -125,7 +127,12 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
         Section("2 · Name in this app (optional)")
         OutlinedTextField(name, { name = it }, label = { Text("e.g. Home (default: the address)") },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
-        Section("3 · Scan the QR code")
+        Section("3 · Passphrase (only if your Hermes has one)")
+        OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Pairing passphrase") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        Section("4 · Scan the QR code")
         Note("Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: the phone " +
             "pairs as soon as the scan succeeds.")
         Button(onClick = {
@@ -138,29 +145,34 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                     val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
                     when {
                         scanned == null -> vm.showError("This QR is not an Izmir pairing code.")
-                        scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 4.")
-                        else -> vm.pair(text, "", port, name, repairId) // everything needed is in the QR
+                        scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 5.")
+                        scanned.salt != null && passphrase.isBlank() ->
+                            vm.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
+                        else -> vm.pair(text, "", port, name, repairId, passphrase) // everything else is in the QR
                     }
                 }
-                .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 4.") }
+                .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 5.") }
         }, enabled = !state.busy, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Scan QR code") }
-        Section("4 · Or enter it by hand")
+        Section("5 · Or enter it by hand")
         Note("Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or this " +
             "phone reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
         OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (izmir1.…)") },
             minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         if (pairing.isNotBlank()) {
             Note(parsed.fold(
-                onSuccess = { p -> if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below." },
+                onSuccess = { p ->
+                    (if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below.") +
+                        if (p.salt != null) " Needs the passphrase (section 3)." else ""
+                },
                 onFailure = { e -> "✗ ${e.message}" }))
         }
         AddressFields(host, port, onHost = { host = it }, onPort = { port = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
                 val target = host.ifBlank { parsed.getOrNull()?.address ?: "" }
-                vm.testConnection(target, port, parsed.getOrNull()?.tlsPin)
+                vm.testConnection(target, port, parsed.getOrNull()?.tlsPin, parsed.getOrNull()?.salt, passphrase)
             }) { Text("Test connection") }
-            Button(onClick = { vm.pair(pairing, host, port, name, repairId) },
+            Button(onClick = { vm.pair(pairing, host, port, name, repairId, passphrase) },
                 enabled = !state.busy && parsed.isSuccess) { Text("Pair") }
         }
         TestResult(state)
