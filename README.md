@@ -1,5 +1,7 @@
 # Purpie
 
+[![Tests](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml)
+
 <img src="docs/logo.png" alt="Purpie logo" width="160">
 
 Android app for chatting with your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) through the

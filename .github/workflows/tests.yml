@@ -1,0 +1,27 @@
+# Runs Purpie's unit tests (crypto vectors, signing, pinning, sync, addresses) on every push and pull request.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the unit tests
+        run: |
+          # The newest JDK on the machine (the build needs 17 or newer).
+          for v in 25 21 17; do
+            var="JAVA_HOME_${v}_X64"
+            if [ -n "${!var:-}" ]; then export JAVA_HOME="${!var}"; break; fi
+          done
+          echo "JDK: $JAVA_HOME"
+          ./gradlew --no-daemon testDebugUnitTest

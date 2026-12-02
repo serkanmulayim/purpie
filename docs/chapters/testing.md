@@ -62,6 +62,8 @@ From the repo root, with no emulator, phone or Hermes needed:
 ./gradlew testDebugUnitTest
 ```
 
+The same tests run on GitHub for every push (the badge in the README).
+
 They cover the crypto against Izmir's shared test vectors (`app/src/test/resources/izmir-vectors.json`), signed
 requests and responses, certificate pinning, addresses, sync and statistics. After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
