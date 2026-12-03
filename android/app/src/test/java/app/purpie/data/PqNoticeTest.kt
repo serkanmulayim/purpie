@@ -80,6 +80,8 @@ class PqNoticeTest {
     @Test
     fun wording() {
         assertEquals("Your device now supports post-quantum cryptography (PQC). Pair again to use it.", PqNotice.TEXT)
+        assertTrue(PqNotice.REQUIRED.startsWith("This Hermes accepts only phones with post-quantum cryptography (PQC)."))
+        assertTrue(PqNotice.REQUIRED.contains("Android 17 or newer"))
         val lines = listOf(
             classic.copy(postQuantum = true).postQuantumLine(new),
             classic.copy(postQuantum = true, pqSoftwareDsa = true).postQuantumLine(new),

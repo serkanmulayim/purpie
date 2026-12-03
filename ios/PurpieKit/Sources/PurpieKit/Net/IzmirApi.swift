@@ -81,7 +81,10 @@ public final class IzmirApi: Sendable {
 
     /// Body text of an error response as a readable sentence.
     static func errorText(_ code: Int, _ body: Data) -> String {
-        if let message = (try? JSON.parse(body))?["error"]?["message"]?.string { return message }
+        let error = (try? JSON.parse(body))?["error"]
+        // A Hermes that accepts only phones with post-quantum cryptography: this app's own sentence.
+        if error?["code"]?.string == "pq_required" { return PqNotice.required }
+        if let message = error?["message"]?.string { return message }
         switch code {
         case 401: return "This device is not paired (or was revoked). Pair it again."
         case 404: return "Not found (wrong address, or that profile no longer runs Izmir)."

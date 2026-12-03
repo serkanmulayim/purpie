@@ -5,6 +5,10 @@ public enum PqNotice {
     /// The notice shown on Home and in Settings, once per Hermes.
     public static let text = "Your device now supports post-quantum cryptography (PQC). Pair again to use it."
 
+    /// Shown when a Hermes refuses this device because it pairs with P-256 only (Izmir's error code pq_required).
+    public static let required = "This Hermes accepts only phones with post-quantum cryptography (PQC). This device "
+        + "does not support it: PQC needs iOS 26 or newer."
+
     /// What a closed notice is tied to: it comes back after an app update or a new system version.
     public static func stamp(appVersion: String, systemVersion: String) -> String { "\(appVersion)|\(systemVersion)" }
 

@@ -49,13 +49,15 @@ struct PqNoticeTests {
     /// The texts: "post-quantum cryptography (PQC)" on first mention, "PQC" after that.
     @Test func wording() {
         #expect(PqNotice.text == "Your device now supports post-quantum cryptography (PQC). Pair again to use it.")
+        #expect(PqNotice.required.hasPrefix("This Hermes accepts only phones with post-quantum cryptography (PQC)."))
+        #expect(PqNotice.required.contains("iOS 26 or newer"))
         let lines = [
             PqNotice.modeLine(pairingUsesPqc: true, deviceSupports: true, hermesOffers: true),
             PqNotice.modeLine(pairingUsesPqc: false, deviceSupports: false, hermesOffers: true),
             PqNotice.modeLine(pairingUsesPqc: false, deviceSupports: true, hermesOffers: true),
             PqNotice.modeLine(pairingUsesPqc: false, deviceSupports: true, hermesOffers: false),
             PqNotice.pairingNote(deviceSupports: true), PqNotice.pairingNote(deviceSupports: false),
-            PqNotice.text,
+            PqNotice.text, PqNotice.required,
         ]
         for line in lines {
             #expect(line.lowercased().components(separatedBy: "post-quantum").count == 2, "\(line)")
@@ -66,5 +68,13 @@ struct PqNoticeTests {
         #expect(lines[2].hasSuffix("This device and this Hermes support PQC: tap Pair again to use it."))
         #expect(lines[3].contains("This Hermes does not support PQC"))
         for line in lines[1...3] { #expect(line.hasPrefix("This pairing does not use post-quantum cryptography (PQC); it uses P-256. ")) }
+    }
+
+    /// A Hermes that accepts only phones with PQC: the app's own sentence replaces Izmir's; other errors keep theirs.
+    @Test func refusalSentence() {
+        let refused = Data(#"{"error":{"code":"pq_required","message":"This Hermes accepts only phones with post-quantum cryptography (PQC). This phone or app version does not support it."}}"#.utf8)
+        #expect(IzmirApi.errorText(403, refused) == PqNotice.required)
+        #expect(IzmirApi.errorText(403, Data(#"{"error":{"code":"pq_expected","message":"x"}}"#.utf8)) == "x")
+        #expect(IzmirApi.errorText(403, Data(#"{"error":{"code":"bad_code","message":"Unknown or expired code."}}"#.utf8)) == "Unknown or expired code.")
     }
 }

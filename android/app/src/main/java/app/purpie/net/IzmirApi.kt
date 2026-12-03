@@ -135,7 +135,9 @@ class IzmirApi(
 
         /** Body text of an error response as a readable sentence. */
         internal fun errorText(code: Int, text: String): String =
-            runCatching { json.decodeFromString<ErrorOut>(text).error.message }.getOrNull()
+            runCatching { json.decodeFromString<ErrorOut>(text).error }.getOrNull()
+                // A Hermes that accepts only phones with post-quantum cryptography: this app's own sentence.
+                ?.let { if (it.code == "pq_required") app.purpie.data.PqNotice.REQUIRED else it.message }
                 ?: when (code) {
                     401 -> "This device is not paired (or was revoked). Pair it again."
                     404 -> "Not found (wrong address, or that profile no longer runs Izmir)."

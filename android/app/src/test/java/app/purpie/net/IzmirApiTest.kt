@@ -36,6 +36,7 @@ class IzmirApiTest {
     private var skewSeconds = 0L // the fake server's clock minus the real one
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
     private var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    private var refuseEccOnly = false // the setup setting that refuses phones without post-quantum cryptography
     private val healthJson = """{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}""" // health answer
 
     /** Start the fake server. */
@@ -82,6 +83,10 @@ class IzmirApiTest {
         val es = IzmirCrypto.ecdh(static.private, app)
         val inner = Json.parseToJsonElement(String(IzmirCrypto.unseal(IzmirCrypto.pairReqKey(es),
             IzmirCrypto.b64d(req["box"]!!.jsonPrimitive.content), IzmirCrypto.pairReqAad(epk)))).jsonObject
+        if (refuseEccOnly && req["pq"] == null) { // a P-256 request; Izmir's own sentence travels in "message"
+            return MockResponse.Builder().code(403).body("""{"error":{"code":"pq_required","message":"This Hermes """ +
+                """accepts only phones with post-quantum cryptography (PQC). This phone or app version does not support it."}}""").build()
+        }
         if (inner["code"]!!.jsonPrimitive.content != "ABCD-EFGH") {
             return MockResponse.Builder().code(403)
                 .body("""{"error":{"code":"bad_code","message":"Unknown or expired code."}}""").build()
@@ -304,6 +309,25 @@ class IzmirApiTest {
         assertEquals(403, bad.code)
         assertEquals("Unknown or expired code.", bad.message)
         assertTrue(IzmirApi.errorText(401, "").contains("not paired"))
+    }
+
+    /** A Hermes that accepts only phones with post-quantum cryptography: the app says so in one clear sentence. */
+    @Test
+    fun refusedWithoutPostQuantumCryptography() = runTest {
+        serve()
+        refuseEccOnly = true
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val refused = assertThrows(ApiException::class.java) {
+            kotlinx.coroutines.runBlocking { IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()) }
+        }
+        assertEquals(403, refused.code)
+        assertEquals("This Hermes accepts only phones with post-quantum cryptography (PQC). This phone does not " +
+            "support it: PQC needs Android 17 or newer.", refused.message)
+        assertEquals(listOf("/v1/pair"), seen.map { it.url.encodedPath }) // nothing else was tried
+        // Other refusals keep Izmir's own sentence, and the setting off lets the same phone pair.
+        assertEquals("x", IzmirApi.errorText(403, """{"error":{"code":"pq_expected","message":"x"}}"""))
+        refuseEccOnly = false
+        assertEquals("d1", IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).deviceId)
     }
 
     /** Health refuses a server that is not Izmir. */

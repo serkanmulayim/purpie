@@ -5,6 +5,10 @@ object PqNotice {
     /** The notice shown on Home and in Settings, once per Hermes. */
     const val TEXT = "Your device now supports post-quantum cryptography (PQC). Pair again to use it."
 
+    /** Shown when a Hermes refuses this phone because it pairs with P-256 only (Izmir's error code pq_required). */
+    const val REQUIRED = "This Hermes accepts only phones with post-quantum cryptography (PQC). This phone does " +
+        "not support it: PQC needs Android 17 or newer."
+
     /** What a closed notice is tied to: it comes back after an app update or a new system version. */
     fun stamp(appVersion: String, sdk: Int): String = "$appVersion|$sdk"
 
