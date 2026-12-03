@@ -98,6 +98,9 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/keys": (code, answer) = (200, try wrappedKeys().text)
         case "/v1/profiles": (code, answer) = (200, #"{"profiles":[{"id":"default","name":"Home"}]}"#)
         case "/v1/p/default/sync": (code, answer) = (200, try syncAnswer())
+        case "/v1/p/work" where oldIzmir: (code, answer) = (404, "404: Not Found")
+        case "/v1/p/work" where request.httpMethod == "PATCH":
+            (code, answer) = (200, #"{"profile":{"id":"work","name":"Office","voice":true}}"#)
         default: (code, answer) = (404, #"{"error":{"code":"not_found","message":"x"}}"#)
         }
         let signature: String
@@ -116,6 +119,21 @@ final class FakeIzmir: Transport, @unchecked Sendable {
 /// The Izmir client against a fake encrypting server: pairing, request signing, opening, key rotation.
 struct IzmirApiTests {
     let base = "https://\(UUID().uuidString.lowercased()).test:8790" // fake base URL, its own per test (clock offsets are per URL)
+
+    /// Renaming a profile is a signed request; an older Izmir gives a readable reason.
+    @Test func profileRename() async throws {
+        let server = FakeIzmir()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
+        let api = IzmirApi(base, keyring: paired.keyring, http: server)
+        let renamed = try await api.renameProfile(profile: "work", name: "  Office ")
+        #expect(renamed == ProfileOut(id: "work", name: "Office", voice: true))
+        #expect(server.seen.last?.httpMethod == "PATCH")
+        #expect(String(decoding: server.seen.last?.httpBody ?? Data(), as: UTF8.self) == #"{"name":"Office"}"#)
+        server.oldIzmir = true
+        await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in
+            (e as? ApiError)?.message == IzmirApi.oldIzmir
+        }
+    }
 
     /// Pairing runs the handshake; sync opens bodies and titles; a rotated KEK is fetched automatically.
     @Test func pairSyncAndKeyRotation() async throws {

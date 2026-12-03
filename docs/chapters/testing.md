@@ -34,7 +34,8 @@ from outside an app store until that protection is turned off. The phone reaches
 - Pair by QR; Home shows the profiles.
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
 - **ⓘ** under a reply for its statistics; attach a file with 📎 or take a photo with 📷 (left of the message box); 😊 opens emojis (Back closes them); tap a file to open it; long-press it for **Save to…** and **Share…**.
-- Long-press a chat to rename or delete it.
+- Long-press a chat to rename or delete it. Long-press a profile to rename it: the name is saved on the
+  Hermes machine, so every paired device follows.
 - Voice messages (when Hermes has them on: `hermes izmir voice on`, with a speech-to-text model): hold the mic (right) to record and release to send; slide left to cancel, or slide up to lock and then 🗑 or send. Hermes answers in text. Without them the mic is grayed out. Tap a voice message to play it. In the emulator, start it with `-allow-host-audio` to use the computer's microphone.
 - Restart Hermes (`hermes gateway restart`): outside a chat a banner says it is restarting, then back online (it closes itself after 4 s, or with ×); inside a chat a thin line says the same, "Back online" for 5 s, and "wasn't answered" when your last message was cut off. No message lands in the chats.
 - `/model`, `/reasoning` and `/reload-mcp` arrive as cards: tap a model or a setting.

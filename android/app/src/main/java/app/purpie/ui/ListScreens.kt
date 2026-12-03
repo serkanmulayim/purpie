@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.purpie.AppViewModel
+import app.purpie.ProfileUi
 import app.purpie.Screen
 import app.purpie.ServerUi
 import app.purpie.UiState
@@ -95,11 +96,41 @@ private fun HermesPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) 
 /** Rounded clip for small touch targets. */
 private fun Modifier.clip16() = this.then(Modifier.clip(RoundedCornerShape(16.dp)))
 
-/** Home: the selected Hermes's profiles; tap one for its chats. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename it. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(state: UiState, vm: AppViewModel) {
     val selected = state.servers.firstOrNull { it.id == state.selectedServerId } ?: state.servers.firstOrNull()
+    var menuFor by remember { mutableStateOf<ProfileUi?>(null) } // profile whose long-press menu is open
+    var renaming by remember { mutableStateOf<ProfileUi?>(null) } // profile whose rename dialog is open
+    menuFor?.let { p ->
+        AlertDialog(onDismissRequest = { menuFor = null },
+            title = { Text(p.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    TextButton(onClick = { renaming = p; menuFor = null }) { Text("Rename") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { menuFor = null }) { Text("Cancel") } })
+    }
+    renaming?.let { p ->
+        var name by remember(p.id) { mutableStateOf(p.name) }
+        AlertDialog(onDismissRequest = { renaming = null },
+            title = { Text("Rename profile") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(name, { name = it.take(40) }, singleLine = true,
+                        label = { Text("Name, e.g. Work") })
+                    Text("Saved on the Hermes machine: every paired device shows the new name within a minute.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selected?.let { vm.renameProfile(it.id, p.id, name) }; renaming = null },
+                    enabled = name.isNotBlank()) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } })
+    }
     Scaffold(
         topBar = {
             TopAppBar(colors = barColors(), title = { HermesPicker(state, selected, vm) }, actions = {
@@ -126,7 +157,8 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
                     LazyColumn {
                         items(selected.profiles, key = { it.id }) { p ->
-                            Row(Modifier.fillMaxWidth().clickable { vm.go(Screen.Conversations(selected.id, p.id)) }
+                            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { vm.go(Screen.Conversations(selected.id, p.id)) },
+                                    onLongClick = { menuFor = p })
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {

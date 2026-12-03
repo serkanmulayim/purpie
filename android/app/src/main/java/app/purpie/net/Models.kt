@@ -31,6 +31,12 @@ data class ProfileOut(
     val voice: Boolean = false, // the app may offer voice messages (Izmir's voice switch, Hermes's speech-to-text on)
 )
 
+/** PATCH /v1/p/{profile}: the renamed profile. */
+@Serializable
+data class ProfileRenamed(
+    val profile: ProfileOut, // the profile with its new name
+)
+
 /** GET /v1/profiles. */
 @Serializable
 data class ProfilesOut(

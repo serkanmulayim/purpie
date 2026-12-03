@@ -1,10 +1,12 @@
 import PurpieKit
 import SwiftUI
 
-/// Home: the selected Hermes's profiles; tap one for its chats.
+/// Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename it.
 struct HomeScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
+    @State private var renaming: ProfileUi? // profile whose rename dialog is open
+    @State private var newName = "" // typed name
 
     var body: some View {
         let selected = model.servers.first { $0.id == model.selectedServerId } ?? model.servers.first
@@ -56,9 +58,22 @@ struct HomeScreen: View {
                         .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("profile-\(p.id)")
+                    .contextMenu {
+                        Button { newName = p.name; renaming = p } label: { Label("Rename", systemImage: "pencil") }
+                    }
                     Separator().padding(.leading, 70)
                 }
             }
+        }
+        .alert("Rename profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name, e.g. Work", text: $newName)
+            Button("Save") {
+                if let p = renaming { model.renameProfile(s.id, p.id, String(newName.prefix(40))) }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Saved on the Hermes machine: every paired device shows the new name within a minute.")
         }
     }
 }

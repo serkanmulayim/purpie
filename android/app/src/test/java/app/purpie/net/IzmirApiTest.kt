@@ -137,6 +137,9 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/keys" -> 200 to wrappedKeys().toString()
             request.url.encodedPath == "/v1/profiles" -> 200 to """{"profiles":[{"id":"default","name":"Home"}]}"""
             request.url.encodedPath == "/v1/p/default/sync" -> 200 to syncAnswer()
+            request.url.encodedPath == "/v1/p/work" && oldIzmir -> 404 to "404: Not Found"
+            request.url.encodedPath == "/v1/p/work" && request.method == "PATCH" ->
+                200 to """{"profile":{"id":"work","name":"Office","voice":true}}"""
             else -> 404 to """{"error":{"code":"not_found","message":"x"}}"""
         }
         val signature = if (forgeNext) "forged".also { forgeNext = false }
@@ -158,6 +161,22 @@ class IzmirApiTest {
                 }
             }
         }
+    }
+
+    /** Renaming a profile is a signed request; an older Izmir gives a readable reason. */
+    @Test
+    fun profileRename() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
+        val renamed = api.renameProfile("work", "  Office ")
+        assertEquals("Office", renamed.name)
+        assertTrue(renamed.voice)
+        assertEquals("PATCH", seen.last().method)
+        assertEquals("""{"name":"Office"}""", seen.last().body!!.utf8())
+        oldIzmir = true
+        val old = runCatching { api.renameProfile("work", "Office") }.exceptionOrNull() as ApiException
+        assertEquals(IzmirApi.OLD_IZMIR, old.message)
     }
 
     /** Pairing runs the handshake; sync opens bodies and titles; a rotated KEK is fetched automatically. */

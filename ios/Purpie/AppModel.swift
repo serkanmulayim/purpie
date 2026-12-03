@@ -819,6 +819,17 @@ final class AppModel {
         }
     }
 
+    /// Rename a profile on the Hermes machine: every paired device shows the new name within a minute.
+    func renameProfile(_ serverId: String, _ profile: String, _ name: String) {
+        task {
+            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { throw NetError("Enter a name for the profile.") }
+            guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
+            _ = try await api.renameProfile(profile: profile, name: clean)
+            self.applyProfiles(serverId, try await api.profiles())
+        }
+    }
+
     /// Rename a conversation (on the Hermes machine; other devices get it through sync).
     func renameConversation(_ serverId: String, _ profile: String, _ conversationId: String, _ title: String) {
         task {

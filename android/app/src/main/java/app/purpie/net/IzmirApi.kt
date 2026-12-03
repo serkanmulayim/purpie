@@ -121,6 +121,10 @@ class IzmirApi(
                 .build()
         }
 
+        /** Shown when Izmir is older than the request sent to it. */
+        const val OLD_IZMIR = "This Izmir is older and cannot do this yet. On the Hermes machine: " +
+            "hermes plugins update izmir, then hermes gateway restart."
+
         /** Body text of an error response as a readable sentence. */
         internal fun errorText(code: Int, text: String): String =
             runCatching { json.decodeFromString<ErrorOut>(text).error.message }.getOrNull()
@@ -290,6 +294,20 @@ class IzmirApi(
 
     /** Path prefix of one profile. */
     private fun p(profile: String) = "/v1/p/$profile"
+
+    /** Run a profile change; an Izmir from before these requests answers without an error text: say what to do. */
+    private suspend fun profileChange(method: String, profile: String, body: RequestBody? = null): String =
+        try {
+            call(method, p(profile), body)
+        } catch (e: ApiException) {
+            if (e.code in listOf(404, 405) && e.message == errorText(e.code, "")) throw ApiException(e.code, OLD_IZMIR)
+            throw e
+        }
+
+    /** Rename a profile on the Hermes machine: every paired device shows the new name. */
+    suspend fun renameProfile(profile: String, name: String): ProfileOut =
+        json.decodeFromString<ProfileRenamed>(profileChange("PATCH", profile,
+            buildJsonObject { put("name", name.trim()) }.toString().toRequestBody(jsonType))).profile
 
     /** Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile]. */
     suspend fun upload(profile: String, conversationId: String, bytes: ByteArray): Pair<String, ByteArray> {

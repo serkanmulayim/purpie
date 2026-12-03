@@ -237,6 +237,26 @@ public final class IzmirApi: Sendable {
     /// Path prefix of one profile.
     private func p(_ profile: String) -> String { "/v1/p/\(profile)" }
 
+    /// Shown when Izmir is older than the request sent to it.
+    public static let oldIzmir = "This Izmir is older and cannot do this yet. On the Hermes machine: " +
+        "hermes plugins update izmir, then hermes gateway restart."
+
+    /// Run a profile change; an Izmir from before these requests answers without an error text: say what to do.
+    private func profileChange(_ method: String, _ profile: String, body: JSON? = nil) async throws -> JSON {
+        do {
+            return try await callJSON(method, p(profile), body: body)
+        } catch let e as ApiError where [404, 405].contains(e.code) && e.message == Self.errorText(e.code, Data()) {
+            throw ApiError(code: e.code, message: Self.oldIzmir)
+        }
+    }
+
+    /// Rename a profile on the Hermes machine: every paired device shows the new name.
+    public func renameProfile(profile: String, name: String) async throws -> ProfileOut {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let out = (try await profileChange("PATCH", profile, body: obj(("name", .string(clean)))))["profile"]
+        return ProfileOut(id: out?["id"]?.string ?? profile, name: out?["name"]?.string ?? clean, voice: out?["voice"]?.bool ?? false)
+    }
+
     /// Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile].
     public func upload(profile: String, conversationId: String, bytes: Data) async throws -> (String, Data) {
         let fileId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()

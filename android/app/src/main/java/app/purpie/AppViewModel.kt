@@ -859,6 +859,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Rename a profile on the Hermes machine: every paired device shows the new name within a minute. */
+    fun renameProfile(serverId: String, profile: String, name: String) = task {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Enter a name for the profile." }
+        val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+        api.renameProfile(profile, clean)
+        applyProfiles(serverId, api.profiles())
+    }
+
     /** Rename a conversation (on the Hermes machine; other phones get it through sync). */
     fun renameConversation(serverId: String, profile: String, conversationId: String, title: String) = task {
         val clean = title.trim()
