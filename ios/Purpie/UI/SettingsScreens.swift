@@ -115,8 +115,7 @@ struct AddServerScreen: View {
                     Note(text: (p.address.isEmpty ? "✓ Code \(p.code). It has no address: enter it below."
                                 : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : "")
                          // Izmir pairs in post-quantum mode with devices that support it: say which way this one will pair.
-                         + (p.pqFingerprint == nil ? "" : AppModel.pqSupported ? " Pairs in post-quantum mode."
-                            : " Not post-quantum: this device pairs with P-256 (it does not support post-quantum pairing, which needs iOS 26 or newer)."))
+                         + (p.pqFingerprint == nil ? "" : PqNotice.pairingNote(deviceSupports: AppModel.pqSupported)))
                 case let .failure(e):
                     Note(text: "✗ \((e as? LocalizedError)?.errorDescription ?? "\(e)")")
                 }
@@ -177,6 +176,7 @@ struct SettingsScreen: View {
         let back: Screen = { if case let .settings(b) = model.screen { return b }; return .home }()
         Page(title: "Settings", onBack: { model.go(back) }) {
             SectionTitle(text: "Hermes")
+            PqNotices()
             if model.servers.isEmpty { Note(text: "No paired Hermes.") }
             ForEach(model.servers) { s in
                 Button { model.go(.serverSettings(serverId: s.id, back: model.screen)) } label: {

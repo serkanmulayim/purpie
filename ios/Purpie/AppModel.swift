@@ -47,14 +47,18 @@ struct ServerUi: Equatable, Identifiable {
     var profiles: [ProfileUi] = [] // profiles that run Izmir
     var postQuantum = false // this pairing is post-quantum
     var pqOffered = false // this Hermes pairs in post-quantum mode (from its health answer)
+    var pqNoticeClosed: String? = nil // PqNotice.stamp under which the "pair again for PQC" notice was closed
 
-    /// The Settings line about post-quantum pairing; [supported]: this system can pair that way (iOS 26 or newer).
+    /// The Settings line about post-quantum cryptography (PQC) in this pairing; [supported]: this system can
+    /// pair that way (iOS 26 or newer).
     func postQuantumLine(supported: Bool) -> String {
-        if postQuantum { return "Post-quantum pairing: ML-KEM-1024 and ML-DSA-87, next to P-256." }
-        let base = "Not post-quantum: this pairing uses P-256. "
-        if !supported { return base + "This device does not support post-quantum pairing (it needs iOS 26 or newer)." }
-        if pqOffered { return base + "Tap Pair again to get post-quantum: this device and this Hermes support it." }
-        return base + "This Hermes does not support post-quantum pairing (`hermes izmir status` on the Hermes machine says why)."
+        PqNotice.modeLine(pairingUsesPqc: postQuantum, deviceSupports: supported, hermesOffers: pqOffered)
+    }
+
+    /// Whether to suggest pairing again for PQC; [stamp]: this app and system version (AppModel.pqStamp).
+    func pqNotice(supported: Bool, stamp: String) -> Bool {
+        PqNotice.shown(deviceSupports: supported, pairingUsesPqc: postQuantum, hermesOffers: pqOffered,
+                       closedStamp: pqNoticeClosed, stamp: stamp)
     }
 
     /// One profile by id.
@@ -201,11 +205,35 @@ final class AppModel {
 
     /// Stored server → UI row.
     private func toUi(_ s: SavedServer) -> ServerUi {
-        ServerUi(id: s.id, name: s.name, url: s.url, postQuantum: s.postQuantum ?? false)
+        ServerUi(id: s.id, name: s.name, url: s.url, postQuantum: s.postQuantum ?? false, pqNoticeClosed: s.pqNoticeClosed)
     }
 
     /// True when this device pairs in post-quantum mode: iOS 26 or newer (a UI test can act as an older system).
     static var pqSupported: Bool { IzmirCrypto.pqSupported && !TestHooks.oldSystem }
+
+    /// What a closed "pair again for PQC" notice is tied to: this app version and this system version.
+    static var pqStamp: String {
+        PqNotice.stamp(appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+                       systemVersion: ProcessInfo.processInfo.operatingSystemVersionString)
+    }
+
+    /// The Hermeses for which pairing again would bring post-quantum cryptography (one notice each).
+    var pqNotices: [ServerUi] { servers.filter { $0.pqNotice(supported: Self.pqSupported, stamp: Self.pqStamp) } }
+
+    /// Close the "pair again for PQC" notice of one Hermes: it stays away until the app or the system is updated.
+    func closePqNotice(_ serverId: String) {
+        saved = saved.map { s in
+            var copy = s
+            if s.id == serverId { copy.pqNoticeClosed = Self.pqStamp }
+            return copy
+        }
+        prefs.servers = saved
+        servers = servers.map { s in
+            var copy = s
+            if s.id == serverId { copy.pqNoticeClosed = Self.pqStamp }
+            return copy
+        }
+    }
 
     /// The capabilities this device lists when pairing (none when a UI test acts as an older system).
     static var capabilities: [String] { pqSupported ? IzmirCrypto.pqCaps : [] }

@@ -154,6 +154,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            PqNotices(state, vm)
             when {
                 selected == null -> Unit
                 selected.unauthorized -> PairAgain(selected, vm)
@@ -190,6 +191,28 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                             Separator(Modifier.padding(start = 70.dp))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One closable notice per Hermes whose pairing could use post-quantum cryptography now ([ServerUi.pqNotice]), with
+ * a button that opens the pair-again screen. Shown on Home and in Settings; it never blocks anything.
+ */
+@Composable
+fun PqNotices(state: UiState, vm: AppViewModel) {
+    state.servers.filter { it.pqNotice(android.os.Build.VERSION.SDK_INT, app.purpie.BuildConfig.VERSION_NAME) }.forEach { s ->
+        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip16()) {
+            Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
+                // The name tells the notices apart when several Hermeses are paired.
+                Text((if (state.servers.size > 1) "${s.name}: " else "") + app.purpie.data.PqNotice.TEXT,
+                    style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { vm.closePqNotice(s.id) }) { Text("Close") }
+                    TextButton(onClick = { vm.go(Screen.AddServer(repairId = s.id)) }) { Text("Pair again") }
                 }
             }
         }

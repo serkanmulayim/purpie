@@ -17,6 +17,7 @@ struct HomeScreen: View {
                     .accessibilityLabel("Settings").accessibilityIdentifier("settings")
             })
             if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
+            PqNotices()
             if let s = selected {
                 if s.unauthorized {
                     PairAgain(server: s)
@@ -88,6 +89,33 @@ struct HomeScreen: View {
             let setup = removing?.id == "default" ? "hermes izmir setup" : "hermes -p \(removing?.id ?? "") izmir setup"
             Text("Hermes stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
                  "Hermes machine. To bring it back, run there:\n\n\(setup)\nhermes gateway restart")
+        }
+    }
+}
+
+/// One closable notice per Hermes whose pairing could use post-quantum cryptography now (AppModel.pqNotices), with
+/// a button that opens the pair-again screen. Shown on Home and in Settings; it never blocks anything.
+struct PqNotices: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+
+    var body: some View {
+        ForEach(model.pqNotices) { s in
+            VStack(alignment: .leading, spacing: 4) {
+                // The name tells the notices apart when several Hermeses are paired.
+                Text((model.servers.count > 1 ? "\(s.name): " : "") + PqNotice.text)
+                    .font(.subheadline).foregroundStyle(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("pq-notice")
+                HStack(spacing: 20) {
+                    Spacer()
+                    Button("Close") { model.closePqNotice(s.id) }.accessibilityIdentifier("pq-notice-close")
+                    Button("Pair again") { model.go(.addServer(repairId: s.id)) }.accessibilityIdentifier("pq-notice-pair")
+                }
+                .font(.subheadline.weight(.semibold)).tint(c.accent)
+            }
+            .padding(12)
+            .background(c.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 12).padding(.vertical, 6)
         }
     }
 }

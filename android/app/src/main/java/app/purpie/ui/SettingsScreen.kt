@@ -166,8 +166,8 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                         // Izmir pairs in post-quantum mode with phones that support it: say which way this phone will pair.
                         when {
                             p.pqFingerprint == null -> ""
-                            android.os.Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK -> " Pairs in post-quantum mode."
-                            else -> " Not post-quantum: this phone pairs with P-256 (it does not support post-quantum pairing, which needs Android 17 or newer)."
+                            android.os.Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK -> " Pairs with post-quantum cryptography (PQC)."
+                            else -> " Pairs without post-quantum cryptography (PQC): this phone uses P-256 (PQC needs Android 17 or newer)."
                         }
                 },
                 onFailure = { e -> "✗ ${e.message}" }))
@@ -196,6 +196,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
     val back = (state.screen as? Screen.Settings)?.back ?: Screen.Home
     Page("Settings", state, onBack = { vm.go(back) }) {
         Section("Hermes")
+        PqNotices(state, vm)
         if (state.servers.isEmpty()) Note("No paired Hermes.")
         state.servers.forEach { s ->
             ListItem(headlineContent = { Text(s.name) },

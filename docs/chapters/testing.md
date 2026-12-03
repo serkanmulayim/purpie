@@ -118,6 +118,7 @@ the app from nothing, so tests do not depend on each other:
 | Forget the Hermes | back at Add a Hermes |
 | Post-quantum pairing | on iOS 26 or newer every test pairs in post-quantum mode; this one also checks the chat and the Settings line after an app restart |
 | Older system pairs with P-256 | the app acts as a system older than iOS 26: same kind of code, P-256 pairing, the notes on the pairing screen and in Settings |
+| Pair-again notice | paired as an older system, then started as iOS 26 or newer: the notice on Home and in Settings, Close keeps it away after a restart, Pair again gives a pairing with PQC |
 
 The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file,
 and can make the app act as an older system (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
@@ -130,10 +131,10 @@ with nothing to turn on. The app lists what it supports (from its system version
 
 | # | Device | Expected |
 |---|---|---|
-| T1 | Android below 17 | pairs with P-256; the pairing screen and Settings say "Not post-quantum" |
-| T2 | Android 17 or newer | pairs in post-quantum mode; Settings says "Post-quantum pairing" |
-| T3 | iPhone or iPad below iOS 26 | pairs with P-256; the pairing screen and Settings say "Not post-quantum" |
-| T4 | iPhone or iPad on iOS 26 or newer | pairs in post-quantum mode; Settings says "Post-quantum pairing" |
+| T1 | Android below 17 | pairs with P-256; the pairing screen says "Pairs without post-quantum cryptography (PQC)" and Settings "This pairing does not use post-quantum cryptography (PQC)" |
+| T2 | Android 17 or newer | pairs in post-quantum mode; Settings says "This pairing uses post-quantum cryptography (PQC)" |
+| T3 | iPhone or iPad below iOS 26 | as T1 |
+| T4 | iPhone or iPad on iOS 26 or newer | as T2 |
 
 What to try on each:
 
@@ -141,11 +142,13 @@ What to try on each:
    a message, send and open a file, restart Hermes and chat again. Settings → the Hermes shows the mode.
    `hermes izmir devices` shows `post-quantum` or `P-256` for the device.
 2. Two devices of different modes on one Hermes: both read and write the same chat, and open each other's files.
-3. A device paired with P-256 before (an older app version, or a Hermes that could not do post-quantum then): it
-   keeps working. On Android 17 and iOS 26 or newer, Settings says to tap **Pair again**; that moves the device
-   to post-quantum mode. Then `hermes izmir revoke <old id>` on the Hermes machine.
+3. A device paired with P-256 before (an older app version, an older system, or a Hermes that could not do
+   post-quantum then): it keeps working. On Android 17 and iOS 26 or newer, a notice on Home and in Settings says
+   "Your device now supports post-quantum cryptography (PQC). Pair again to use it." **Pair again** moves the
+   device to post-quantum mode; **Close** keeps the notice away until the app or the system is updated. Then
+   `hermes izmir revoke <old id>` on the Hermes machine.
 4. A Hermes whose Python lacks the algorithms (`hermes izmir status` says so): every device pairs with P-256,
-   and Settings says that this Hermes does not support post-quantum pairing.
+   Settings says that this Hermes does not support PQC, and the pair-again notice never appears.
 5. Purpie 0.0.1 with a current Izmir: "This pairing code needs a newer app; update Purpie".
 
 Where the keys are: an emulator and the Simulator have no key hardware, so hardware-held keys are checked on a

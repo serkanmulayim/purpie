@@ -95,6 +95,9 @@ data class ProfileUi(
 fun ProfileUi.offline(problem: String?): ProfileUi = copy(online = false, problem = problem,
     downSince = downSince ?: if (everOnline) System.currentTimeMillis() else null)
 
+/** Start of the Settings line of a pairing without post-quantum cryptography. */
+private const val NO_PQC = "This pairing does not use post-quantum cryptography (PQC); it uses P-256."
+
 /** A paired server (one Hermes deployment) as the UI shows it. */
 data class ServerUi(
     val id: String, // local id
@@ -108,18 +111,23 @@ data class ServerUi(
     val postQuantum: Boolean = false, // this pairing is post-quantum
     val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
     val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
+    val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
 ) {
-    /** The Settings line about post-quantum pairing; [sdk]: this phone's API level. */
+    /** The Settings line about post-quantum cryptography (PQC) in this pairing; [sdk]: this phone's API level. */
     fun postQuantumLine(sdk: Int): String = when {
-        postQuantum -> "Post-quantum pairing: ML-KEM-1024 and ML-DSA-87, next to P-256." + (if (pqSoftwareDsa)
-            " This phone's key store cannot hold an ML-DSA key, so that key is kept encrypted by the key store instead."
+        postQuantum -> "This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256." +
+            (if (pqSoftwareDsa)
+                " This phone's key store cannot hold an ML-DSA key, so that key is kept encrypted by the key store instead."
             else "")
-        sdk < IzmirCrypto.PQ_MIN_SDK ->
-            "Not post-quantum: this pairing uses P-256. This phone does not support post-quantum pairing (it needs Android 17 or newer)."
-        pqOffered -> "Not post-quantum: this pairing uses P-256. Tap Pair again to get post-quantum: this phone and this Hermes support it."
-        else -> "Not post-quantum: this pairing uses P-256. This Hermes does not support post-quantum pairing " +
-            "(`hermes izmir status` on the Hermes machine says why)."
+        sdk < IzmirCrypto.PQ_MIN_SDK -> "$NO_PQC This phone does not support PQC (it needs Android 17 or newer)."
+        pqOffered -> "$NO_PQC This phone and this Hermes support PQC: tap Pair again to use it."
+        else -> "$NO_PQC This Hermes does not support PQC (`hermes izmir status` on the Hermes machine says why)."
     }
+
+    /** Whether to suggest pairing again for PQC ([app.purpie.data.PqNotice]); [sdk]: this phone's API level. */
+    fun pqNotice(sdk: Int, appVersion: String): Boolean = app.purpie.data.PqNotice.shown(
+        phoneSupports = sdk >= IzmirCrypto.PQ_MIN_SDK, pairingUsesPqc = postQuantum, hermesOffers = pqOffered,
+        closedStamp = pqNoticeClosed, stamp = app.purpie.data.PqNotice.stamp(appVersion, sdk))
 
     /** One profile by id. */
     fun profile(id: String): ProfileUi? = profiles.firstOrNull { it.id == id }
@@ -269,7 +277,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Stored server → UI row. */
-    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqSoftwareDsa = pqSoftwareDsa)
+    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqSoftwareDsa = pqSoftwareDsa,
+        pqNoticeClosed = pqNoticeClosed)
 
     /** Update one server's UI row. */
     private fun updateServer(id: String, change: (ServerUi) -> ServerUi) =
@@ -648,6 +657,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateServer(serverId) { it.copy(url = clean) }
         _state.update { it.copy(connectionTest = "✓ Saved") }
         if (foreground) startSync(serverId)
+    }
+
+    /** Close the "pair again for PQC" notice of one Hermes: it stays away until the app or the system is updated. */
+    fun closePqNotice(serverId: String) = task {
+        val stamp = app.purpie.data.PqNotice.stamp(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT)
+        saved = saved.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }
+        prefs.saveServers(saved)
+        _state.update { s -> s.copy(servers = s.servers.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }) }
     }
 
     /** Forget a server on this phone (this device stays paired until `hermes izmir revoke`). */

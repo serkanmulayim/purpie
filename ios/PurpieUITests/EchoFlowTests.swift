@@ -219,19 +219,94 @@ final class EchoFlowTests: EchoTestCase {
         waitForHome()
         app.buttons["settings"].tap()
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
-        waitForText("Post-quantum pairing: ML-KEM-1024")
+        waitForText("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024")
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists) // nothing to suggest: it already uses PQC
         snap("settings-post-quantum")
     }
 
     /// The same kind of pairing code on a system older than iOS 26 (the app is told to act as one): the pairing
     /// screen says that this device pairs with P-256, it pairs and chats, and Settings says it is not post-quantum.
     func testOlderSystemPairsWithP256() {
+        pairAsOlderSystem(snapNote: true)
+        openNewChat()
+        let text = unique("older system")
+        send(text)
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
+        app.buttons["back"].firstMatch.tap()
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists) // this system cannot do PQC: nothing to suggest
+        wait(app.buttons["settings"]).tap()
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        waitForText("This pairing does not use post-quantum cryptography (PQC); it uses P-256. This device does not support PQC")
+        snap("settings-p256")
+    }
+
+    /// The device becomes capable (the app stops acting as an older system, like after a system update): one
+    /// notice on Home and in Settings suggests pairing again. Closed, it stays away, also after a restart, and
+    /// nothing is blocked. Pairing again from Settings then gives a pairing with PQC, and no notice.
+    func testPairAgainNoticeWhenTheDeviceSupportsPqc() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("PQC needs iOS 26 or newer.") }
+        pairAsOlderSystem()
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        relaunch() // without the old-system switch: this device supports PQC now
+        waitForHome()
+        let notice = wait(app.staticTexts["pq-notice"], 30, "the notice appears on Home at app start")
+        XCTAssertEqual(notice.label, "Your device now supports post-quantum cryptography (PQC). Pair again to use it.")
+        snap("pq-notice-home")
+        // It does not block the app: a chat works while it is shown.
+        openNewChat()
+        let text = unique("notice shown")
+        send(text)
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
+        app.buttons["back"].firstMatch.tap()
+        app.buttons["back"].firstMatch.tap()
+        // Settings shows the same notice; its button opens the pair-again screen of that Hermes.
+        wait(app.buttons["settings"]).tap()
+        XCTAssertEqual(wait(app.staticTexts["pq-notice"]).label, notice.label)
+        snap("pq-notice-settings")
+        app.buttons["pq-notice-pair"].tap()
+        wait(app.textFields["Pairing text (izmir1.…)"], 15, "Pair again opens the pairing screen")
+        app.buttons["back"].firstMatch.tap() // leaving the pairing screen leads to Home
+        waitForHome()
+        // Closed: gone on Home and in Settings, and still gone after a restart of the app.
+        wait(app.buttons["pq-notice-close"]).tap()
+        XCTAssertTrue(app.staticTexts["pq-notice"].waitForNonExistence(timeout: 5))
+        app.buttons["settings"].tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch)
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        relaunch()
+        waitForHome()
+        sleep(5) // longer than the notice took to appear before
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        // The Settings line still says how to get PQC, and pairing again there gives it.
+        app.buttons["settings"].tap()
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        waitForText("This device and this Hermes support PQC: tap Pair again to use it.")
+        wait(app.buttons["Pair again"]).tap()
+        let field = wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        field.tap()
+        field.typeText(nextCode())
+        waitForText("Pairs with post-quantum cryptography (PQC).")
+        app.buttons["pair"].tap()
+        waitForHome()
+        XCTAssertFalse(app.staticTexts["pq-notice"].exists)
+        app.buttons["settings"].tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        waitForText("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024")
+        snap("settings-after-pair-again")
+    }
+
+    /// Start fresh as a system older than iOS 26 and pair from the usual kind of code: the pairing screen says
+    /// that this device pairs without PQC. Ends on Home.
+    private func pairAsOlderSystem(snapNote: Bool = false) {
         launchFresh(["PURPIE_UITEST_OLD_SYSTEM": "1"])
         let field = wait(app.textFields["Pairing text (izmir1.…)"], 15)
         field.tap()
         field.typeText(nextCode())
-        waitForText("Not post-quantum: this device pairs with P-256")
-        snap("pairing-note")
+        waitForText("Pairs without post-quantum cryptography (PQC): this device uses P-256")
+        if snapNote { snap("pairing-note") }
         let hostField = app.textFields["Host name or IP"]
         hostField.tap()
         hostField.typeText(host)
@@ -242,15 +317,5 @@ final class EchoFlowTests: EchoTestCase {
         }
         app.buttons["pair"].tap()
         waitForHome()
-        openNewChat()
-        let text = unique("older system")
-        send(text)
-        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
-        app.buttons["back"].firstMatch.tap()
-        app.buttons["back"].firstMatch.tap()
-        wait(app.buttons["settings"]).tap()
-        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
-        waitForText("Not post-quantum: this pairing uses P-256")
-        snap("settings-p256")
     }
 }
