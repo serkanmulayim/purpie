@@ -143,7 +143,7 @@ final class EchoFlowTests: EchoTestCase {
         wait(app.buttons["Delete"], 5).tap()
         wait(app.alerts.buttons["Delete"], 5).tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: chatRow(renamed))
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20 * scale), .completed, "the chat is deleted")
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed, "the chat is deleted")
         snap("deleted")
     }
 
