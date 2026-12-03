@@ -96,19 +96,23 @@ private fun HermesPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) 
 /** Rounded clip for small touch targets. */
 private fun Modifier.clip16() = this.then(Modifier.clip(RoundedCornerShape(16.dp)))
 
-/** Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename it. */
+/** Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename or remove it. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(state: UiState, vm: AppViewModel) {
     val selected = state.servers.firstOrNull { it.id == state.selectedServerId } ?: state.servers.firstOrNull()
     var menuFor by remember { mutableStateOf<ProfileUi?>(null) } // profile whose long-press menu is open
     var renaming by remember { mutableStateOf<ProfileUi?>(null) } // profile whose rename dialog is open
+    var removing by remember { mutableStateOf<ProfileUi?>(null) } // profile whose remove dialog is open
     menuFor?.let { p ->
         AlertDialog(onDismissRequest = { menuFor = null },
             title = { Text(p.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
                     TextButton(onClick = { renaming = p; menuFor = null }) { Text("Rename") }
+                    TextButton(onClick = { removing = p; menuFor = null }) {
+                        Text("Remove from the app", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { menuFor = null }) { Text("Cancel") } })
@@ -130,6 +134,16 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                     enabled = name.isNotBlank()) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } })
+    }
+    removing?.let { p ->
+        val setup = if (p.id == "default") "hermes izmir setup" else "hermes -p ${p.id} izmir setup"
+        AlertDialog(onDismissRequest = { removing = null },
+            title = { Text("Remove ${p.name} from the app?") },
+            text = { Text("Hermes stops serving this profile to every paired device, now and after restarts. Its " +
+                "chats stay on the Hermes machine. To bring it back, run there:\n\n$setup\nhermes gateway restart") },
+            confirmButton = { TextButton(onClick = { selected?.let { vm.removeProfile(it.id, p.id) }; removing = null }) {
+                Text("Remove", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
     Scaffold(
         topBar = {

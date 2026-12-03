@@ -1,12 +1,13 @@
 import PurpieKit
 import SwiftUI
 
-/// Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename it.
+/// Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename or remove it.
 struct HomeScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
     @State private var renaming: ProfileUi? // profile whose rename dialog is open
     @State private var newName = "" // typed name
+    @State private var removing: ProfileUi? // profile whose remove dialog is open
 
     var body: some View {
         let selected = model.servers.first { $0.id == model.selectedServerId } ?? model.servers.first
@@ -60,6 +61,7 @@ struct HomeScreen: View {
                     .buttonStyle(.plain).accessibilityIdentifier("profile-\(p.id)")
                     .contextMenu {
                         Button { newName = p.name; renaming = p } label: { Label("Rename", systemImage: "pencil") }
+                        Button(role: .destructive) { removing = p } label: { Label("Remove from the app", systemImage: "trash") }
                     }
                     Separator().padding(.leading, 70)
                 }
@@ -74,6 +76,18 @@ struct HomeScreen: View {
             Button("Cancel", role: .cancel) { renaming = nil }
         } message: {
             Text("Saved on the Hermes machine: every paired device shows the new name within a minute.")
+        }
+        .alert("Remove \(removing?.name ?? "") from the app?",
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("Remove", role: .destructive) {
+                if let p = removing { model.removeProfile(s.id, p.id) }
+                removing = nil
+            }
+            Button("Cancel", role: .cancel) { removing = nil }
+        } message: {
+            let setup = removing?.id == "default" ? "hermes izmir setup" : "hermes -p \(removing?.id ?? "") izmir setup"
+            Text("Hermes stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
+                 "Hermes machine. To bring it back, run there:\n\n\(setup)\nhermes gateway restart")
         }
     }
 }

@@ -257,6 +257,11 @@ public final class IzmirApi: Sendable {
         return ProfileOut(id: out?["id"]?.string ?? profile, name: out?["name"]?.string ?? clean, voice: out?["voice"]?.bool ?? false)
     }
 
+    /// Stop serving a profile to every paired device (its chats stay on the Hermes machine).
+    public func removeProfile(profile: String) async throws {
+        _ = try await profileChange("DELETE", profile)
+    }
+
     /// Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile].
     public func upload(profile: String, conversationId: String, bytes: Data) async throws -> (String, Data) {
         let fileId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()

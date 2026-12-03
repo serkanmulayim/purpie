@@ -101,6 +101,9 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/p/work" where oldIzmir: (code, answer) = (404, "404: Not Found")
         case "/v1/p/work" where request.httpMethod == "PATCH":
             (code, answer) = (200, #"{"profile":{"id":"work","name":"Office","voice":true}}"#)
+        case "/v1/p/work" where request.httpMethod == "DELETE": (code, answer) = (200, #"{"removed":"work"}"#)
+        case "/v1/p/default" where request.httpMethod == "DELETE":
+            (code, answer) = (409, #"{"error":{"code":"last_profile","message":"This is the only profile served."}}"#)
         default: (code, answer) = (404, #"{"error":{"code":"not_found","message":"x"}}"#)
         }
         let signature: String
@@ -120,8 +123,8 @@ final class FakeIzmir: Transport, @unchecked Sendable {
 struct IzmirApiTests {
     let base = "https://\(UUID().uuidString.lowercased()).test:8790" // fake base URL, its own per test (clock offsets are per URL)
 
-    /// Renaming a profile is a signed request; an older Izmir gives a readable reason.
-    @Test func profileRename() async throws {
+    /// Renaming and removing a profile are signed requests; refusals and an older Izmir give readable reasons.
+    @Test func profileRenameAndRemove() async throws {
         let server = FakeIzmir()
         let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
         let api = IzmirApi(base, keyring: paired.keyring, http: server)
@@ -129,6 +132,11 @@ struct IzmirApiTests {
         #expect(renamed == ProfileOut(id: "work", name: "Office", voice: true))
         #expect(server.seen.last?.httpMethod == "PATCH")
         #expect(String(decoding: server.seen.last?.httpBody ?? Data(), as: UTF8.self) == #"{"name":"Office"}"#)
+        try await api.removeProfile(profile: "work")
+        #expect(server.seen.last?.httpMethod == "DELETE" && server.seen.last?.url?.path == "/v1/p/work")
+        await #expect { try await api.removeProfile(profile: "default") } throws: { e in
+            (e as? ApiError)?.code == 409 && (e as? ApiError)?.message == "This is the only profile served."
+        }
         server.oldIzmir = true
         await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in
             (e as? ApiError)?.message == IzmirApi.oldIzmir

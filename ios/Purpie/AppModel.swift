@@ -830,6 +830,15 @@ final class AppModel {
         }
     }
 
+    /// Stop serving a profile to every paired device (its chats stay on the Hermes machine).
+    func removeProfile(_ serverId: String, _ profile: String) {
+        task {
+            guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
+            try await api.removeProfile(profile: profile)
+            self.applyProfiles(serverId, try await api.profiles())
+        }
+    }
+
     /// Rename a conversation (on the Hermes machine; other devices get it through sync).
     func renameConversation(_ serverId: String, _ profile: String, _ conversationId: String, _ title: String) {
         task {

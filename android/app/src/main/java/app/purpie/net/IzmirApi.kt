@@ -309,6 +309,11 @@ class IzmirApi(
         json.decodeFromString<ProfileRenamed>(profileChange("PATCH", profile,
             buildJsonObject { put("name", name.trim()) }.toString().toRequestBody(jsonType))).profile
 
+    /** Stop serving a profile to every paired device (its chats stay on the Hermes machine). */
+    suspend fun removeProfile(profile: String) {
+        profileChange("DELETE", profile)
+    }
+
     /** Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile]. */
     suspend fun upload(profile: String, conversationId: String, bytes: ByteArray): Pair<String, ByteArray> {
         val fileId = java.util.UUID.randomUUID().toString().replace("-", "")

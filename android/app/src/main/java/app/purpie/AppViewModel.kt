@@ -868,6 +868,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         applyProfiles(serverId, api.profiles())
     }
 
+    /** Stop serving a profile to every paired device (its chats stay on the Hermes machine). */
+    fun removeProfile(serverId: String, profile: String) = task {
+        val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+        api.removeProfile(profile)
+        applyProfiles(serverId, api.profiles())
+    }
+
     /** Rename a conversation (on the Hermes machine; other phones get it through sync). */
     fun renameConversation(serverId: String, profile: String, conversationId: String, title: String) = task {
         val clean = title.trim()
