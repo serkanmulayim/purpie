@@ -1,5 +1,9 @@
 package app.purpie.ui
 
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -134,6 +138,19 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
     // System file picker; the typed text goes along as the file's caption.
     val context = LocalContext.current
     var attached by remember { mutableStateOf<Picked?>(null) } // file waiting in the message box until Send
+    val recorder = remember { VoiceRecorder(context) } // records voice messages while the mic button is held
+    var recordingSeconds by remember { mutableStateOf<Int?>(null) } // seconds recorded, null when not recording
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        android.widget.Toast.makeText(context, if (granted) "Hold the mic button to record." else
+            "Voice messages need the microphone permission.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    LaunchedEffect(recordingSeconds != null) { // tick the recording time
+        while (recordingSeconds != null) {
+            kotlinx.coroutines.delay(1000)
+            recordingSeconds = (recorder.elapsedMs() / 1000).toInt()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { recorder.cancel(); vm.stopVoice() } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) attached = describePicked(context, uri)
     }
@@ -188,7 +205,11 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                         CardBubble(item, item.card, enabled = !state.busy) { value -> vm.answerCard(serverId, profile, item, value) }
                     } else {
                         Bubble(item, metricsOf[item.id] != null, onRetry = { vm.retry(serverId, profile, item) },
-                            onInfo = { statsFor = item }, onOpenFile = { vm.openFile(serverId, profile, item) }) {
+                            onInfo = { statsFor = item }, playing = state.playing == item.id,
+                            onOpenFile = {
+                                if (item.file?.voice == true) vm.playVoice(serverId, profile, item)
+                                else vm.openFile(serverId, profile, item)
+                            }) {
                             sheetFor = item
                         }
                     }
@@ -216,6 +237,28 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
             SlashSuggestions(input, prof?.commands.orEmpty().map { it.name to it.description }) { input = "/$it " }
             Composer(input, attached, onInput = { input = it }, onAttach = { picker.launch(arrayOf("*/*")) },
                 onRemoveAttachment = { attached = null },
+                voice = prof?.voice == true, recordingSeconds = recordingSeconds,
+                onRecordStart = {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(context,
+                            android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        false
+                    } else if (recorder.start()) {
+                        recordingSeconds = 0
+                        true
+                    } else {
+                        android.widget.Toast.makeText(context, "The microphone could not be opened.",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        false
+                    }
+                },
+                onRecordEnd = {
+                    recordingSeconds = null
+                    val bytes = recorder.finish()
+                    if (bytes != null) vm.sendVoice(serverId, profile, conversationId, bytes)
+                    else android.widget.Toast.makeText(context, "Hold the button to record.",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                },
                 onSend = {
                     val file = attached
                     if (file != null) vm.sendFile(serverId, profile, conversationId, file.uri, input)
@@ -253,7 +296,7 @@ private fun clock(order: Double): String =
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInfo: () -> Unit,
-                   onOpenFile: () -> Unit, onLongPress: () -> Unit) {
+                   playing: Boolean = false, onOpenFile: () -> Unit, onLongPress: () -> Unit) {
     val chat = LocalChatColors.current
     val mine = item.fromUser
     val press = Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress)
@@ -262,7 +305,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
             Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = chat.user, contentColor = chat.onUser,
                 modifier = Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).then(press)) {
                 val file = item.file
-                if (file != null) FileContent(file, onOpenFile, onLongPress)
+                if (file != null) FileContent(file, playing, onOpenFile, onLongPress)
                 else Text(item.text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
@@ -282,7 +325,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
                 Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     val file = item.file
                     when {
-                        file != null -> FileContent(file, onOpenFile, onLongPress)
+                        file != null -> FileContent(file, playing, onOpenFile, onLongPress)
                         item.type == "text" -> AgentText { Markdown(content = item.text) }
                         else -> Text(item.text, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -300,7 +343,9 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
 /** Message box: the text on top, a row of buttons below (attach left, send right). */
 @Composable
 private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit, onAttach: () -> Unit,
-                     onRemoveAttachment: () -> Unit, onSend: () -> Unit) {
+                     onRemoveAttachment: () -> Unit, onSend: () -> Unit, voice: Boolean = false,
+                     recordingSeconds: Int? = null, onRecordStart: () -> Boolean = { false },
+                     onRecordEnd: () -> Unit = {}) {
     val chat = LocalChatColors.current
     val canSend = input.isNotBlank() || attached != null
     Surface(shape = RoundedCornerShape(24.dp), color = chat.surface,
@@ -329,7 +374,12 @@ private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier.fillMaxWidth().padding(end = 8.dp).heightIn(min = 24.dp, max = 180.dp),
                 decorationBox = { field ->
-                    if (input.isEmpty()) Text(if (attached != null) "Add a message (optional)" else "Message or /command",
+                    if (input.isEmpty()) Text(when {
+                        recordingSeconds != null -> "● Recording ${recordingSeconds / 60}:%02d · release to send"
+                            .format(recordingSeconds % 60)
+                        attached != null -> "Add a message (optional)"
+                        else -> "Message or /command"
+                    },
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     field()
@@ -339,8 +389,28 @@ private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit
                     Icon(Icons.Filled.Add, "Attach a file")
                 }
                 Spacer(Modifier.weight(1f))
-                FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.ArrowUpward, "Send", modifier = Modifier.size(20.dp))
+                if (voice && !canSend) {
+                    // Hold to record a voice message; release to send it (too short: dropped).
+                    val recording = recordingSeconds != null
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(if (recording) 48.dp else 36.dp).pointerInput(Unit) {
+                            detectTapGestures(onPress = {
+                                if (onRecordStart()) {
+                                    tryAwaitRelease()
+                                    onRecordEnd()
+                                }
+                            })
+                        }) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Mic, "Hold to record a voice message", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                } else {
+                    FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.ArrowUpward, "Send", modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -370,10 +440,11 @@ private fun describePicked(context: android.content.Context, uri: Uri): Picked {
     return Picked(uri, name, size)
 }
 
-/** A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). */
+/** A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
+ * message plays in the app instead ([playing]: it is playing now; tap again to stop). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileContent(file: FileRef, onOpen: () -> Unit, onLongPress: () -> Unit) {
+private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit) {
     val preview = remember(file.thumb) { file.thumb?.let(::decodeThumb) }
     val sending = file.fileId.isEmpty()
     Column(Modifier.combinedClickable(enabled = !sending, onClick = onOpen, onLongClick = onLongPress).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -394,10 +465,19 @@ private fun FileContent(file: FileRef, onOpen: () -> Unit, onLongPress: () -> Un
             Column(Modifier.widthIn(max = 220.dp)) {
                 Text(if (file.voice) "Voice message" else file.name, style = MaterialTheme.typography.bodyLarge,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(sizeText(file.size) + if (sending) " · sending…" else " · tap to open",
+                Text(sizeText(file.size) + when {
+                    sending -> " · sending…"
+                    file.voice && playing -> " · playing, tap to stop"
+                    file.voice -> " · tap to play"
+                    else -> " · tap to open"
+                },
                     style = MaterialTheme.typography.labelSmall, color = LocalContentColor.current.copy(alpha = 0.75f))
             }
-            if (!sending) Icon(Icons.Filled.OpenInNew, "Open", modifier = Modifier.size(20.dp))
+            if (!sending) {
+                if (file.voice) Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                    if (playing) "Stop" else "Play", modifier = Modifier.size(24.dp))
+                else Icon(Icons.Filled.OpenInNew, "Open", modifier = Modifier.size(20.dp))
+            }
         }
         if (file.caption.isNotBlank()) Text(file.caption, style = MaterialTheme.typography.bodyLarge)
     }

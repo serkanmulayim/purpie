@@ -28,6 +28,7 @@ data class Health(
 data class ProfileOut(
     val id: String, // id in URLs ("default" for the main profile)
     val name: String, // shown in the app
+    val voice: Boolean = false, // the app may offer voice messages (Izmir's voice switch, Hermes's speech-to-text on)
 )
 
 /** GET /v1/profiles. */

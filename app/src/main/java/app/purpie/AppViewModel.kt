@@ -82,6 +82,7 @@ data class ProfileUi(
     val online: Boolean = false, // last request for this profile succeeded
     val problem: String? = null, // why it is offline, if known
     val commands: List<Command> = emptyList(), // slash commands
+    val voice: Boolean = false, // offer voice messages (record button)
 )
 
 /** A paired server (one Hermes deployment) as the UI shows it. */
@@ -116,6 +117,7 @@ data class UiState(
     val keepFiles: KeepFiles = KeepFiles.WEEK, // how long downloaded files stay on the phone
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
     val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
+    val playing: String? = null, // id of the voice message playing now
 ) {
     /** Unread messages from Hermes in one conversation. */
     fun unread(serverId: String, profile: String, conversationId: String): Int {
@@ -546,7 +548,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val api = makeApi(server, clean) ?: throw IllegalStateException("Could not store the keys.")
         apis[server.id] = api
         val profiles = runCatching { api.profiles() }.getOrDefault(emptyList())
-        val row = server.toUi().copy(online = true, profiles = profiles.map { p -> ProfileUi(p.id, p.name) })
+        val row = server.toUi().copy(online = true, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice) })
         _state.update { s -> s.copy(servers = s.servers.filterNot { it.id == server.id } + row) }
         selectServer(server.id)
         if (foreground) startSync(server.id)
@@ -649,22 +651,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(error = "Files can be at most ${MAX_FILE_BYTES / (1024 * 1024)} MB.") }
                 return@launch
             }
-            val local = ChatItem(id, conversationId, true, "file", "📎 $name", Double.MAX_VALUE, delivery = Delivery.SENDING,
-                file = FileRef("", "", name, mime, bytes.size.toLong(), caption.trim(), null, false))
-            updateChats(serverId, profile) { it.put(local) }
-            try {
-                val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
-                val (fileId, key) = api.upload(profile, conversationId, bytes)
-                val out = api.sendFile(profile, id, conversationId, fileId, key, name, mime, bytes.size.toLong(),
-                    caption.trim())
-                updateChats(serverId, profile) { it.put(chatItemOf(out.message)) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                updateChats(serverId, profile) { it.mark(conversationId, id, Delivery.FAILED) }
-                _state.update { it.copy(error = "File not sent: ${e.message ?: e.javaClass.simpleName}") }
-            }
+            sendBytes(serverId, profile, conversationId, id, name, mime, bytes, caption.trim(), voice = false)
         }
+    }
+
+    /** Send a recorded voice message (Ogg Opus); Hermes transcribes it with its speech-to-text. */
+    fun sendVoice(serverId: String, profile: String, conversationId: String, bytes: ByteArray) {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        viewModelScope.launch {
+            sendBytes(serverId, profile, conversationId, id, "voice-$id.ogg", "audio/ogg", bytes, "", voice = true)
+        }
+    }
+
+    /** Upload a file's bytes and send the message that names it; shown as "sending" until Izmir confirms. */
+    private suspend fun sendBytes(serverId: String, profile: String, conversationId: String, id: String, name: String,
+                                  mime: String, bytes: ByteArray, caption: String, voice: Boolean) {
+        val local = ChatItem(id, conversationId, true, "file", if (voice) "🎤 Voice message" else "📎 $name",
+            Double.MAX_VALUE, delivery = Delivery.SENDING,
+            file = FileRef("", "", name, mime, bytes.size.toLong(), caption, null, voice))
+        updateChats(serverId, profile) { it.put(local) }
+        try {
+            val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
+            val (fileId, key) = api.upload(profile, conversationId, bytes)
+            val out = api.sendFile(profile, id, conversationId, fileId, key, name, mime, bytes.size.toLong(), caption, voice)
+            updateChats(serverId, profile) { it.put(chatItemOf(out.message)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            updateChats(serverId, profile) { it.mark(conversationId, id, Delivery.FAILED) }
+            _state.update { it.copy(error = "${if (voice) "Voice message" else "File"} not sent: " +
+                (e.message ?: e.javaClass.simpleName)) }
+        }
+    }
+
+    private var player: android.media.MediaPlayer? = null // plays one voice message at a time
+
+    /** Tap on a voice message: play it in the app (decrypted to a private temporary copy); tap again to stop. */
+    fun playVoice(serverId: String, profile: String, item: ChatItem) {
+        val file = item.file ?: return
+        val again = _state.value.playing == item.id
+        stopVoice()
+        if (again) return
+        task {
+            val copy = withContext(Dispatchers.IO) { files.plainCopy(file.name, fileBytes(serverId, profile, file)) }
+            player = android.media.MediaPlayer().apply {
+                setDataSource(copy.path)
+                setOnCompletionListener { stopVoice() }
+                prepare()
+                start()
+            }
+            _state.update { it.copy(playing = item.id) }
+        }
+    }
+
+    /** Stop the voice message that is playing, if any. */
+    fun stopVoice() {
+        player?.runCatching { stop(); release() }
+        player = null
+        _state.update { it.copy(playing = null) }
+    }
+
+    /** Release the player with the view model. */
+    override fun onCleared() {
+        stopVoice()
+        super.onCleared()
     }
 
     /** Download a file of a message, decrypt it on the phone and save it to Downloads/Purpie. */
@@ -858,7 +908,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = list.map { it.id }.toSet()
         viewModelScope.launch(Dispatchers.IO) { cache.saveProfiles(serverId, list.map { it.id to it.name }) }
         updateServer(serverId) { s ->
-            s.copy(profiles = list.map { p -> s.profile(p.id)?.copy(name = p.name) ?: ProfileUi(p.id, p.name) })
+            s.copy(profiles = list.map { p ->
+                s.profile(p.id)?.copy(name = p.name, voice = p.voice) ?: ProfileUi(p.id, p.name, voice = p.voice)
+            })
         }
         profileJobs.keys.filter { it.startsWith("$serverId/") && it.substringAfter('/') !in ids }
             .forEach { profileJobs.remove(it)?.cancel() }

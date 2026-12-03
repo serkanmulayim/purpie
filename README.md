@@ -14,6 +14,8 @@ Hermes.
 - **Several Hermes deployments** and their **profiles**, each with its own chats.
 - **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
   sending, per-reply statistics.
+- **Voice messages** (hold the mic, Hermes transcribes them), **unread badges**, and `/model` or `/reasoning`
+  pickers as cards.
 - **Background notifications** for replies and approvals (Settings → Notifications).
 - **Chats stored on the phone, still encrypted** as received: they open at once and can be read offline. The
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
