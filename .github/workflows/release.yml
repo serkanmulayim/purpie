@@ -1,0 +1,52 @@
+# The "Release Purpie" button (Actions → Release Purpie → Run workflow): runs the unit tests, builds the APK signed
+# with the release key (repository secrets), and publishes it as a GitHub release tagged v<version>.
+name: Release Purpie
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.2.0 (tagged v0.2.0; each release must be higher than the last)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the signed APK
+        env:
+          VERSION: ${{ inputs.version }}
+          PURPIE_KEYSTORE_B64: ${{ secrets.PURPIE_KEYSTORE_B64 }}
+          PURPIE_KEYSTORE_PASSWORD: ${{ secrets.PURPIE_KEYSTORE_PASSWORD }}
+          PURPIE_KEY_ALIAS: ${{ secrets.PURPIE_KEY_ALIAS }}
+          PURPIE_KEY_PASSWORD: ${{ secrets.PURPIE_KEY_PASSWORD }}
+        run: |
+          [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "Version must look like 1.2.3"; exit 1; }
+          # Android needs a growing number per release: 1.2.3 -> 10203.
+          export PURPIE_VERSION_NAME="$VERSION"
+          export PURPIE_VERSION_CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          [ -n "$PURPIE_KEYSTORE_B64" ] || { echo "The release key secrets are missing"; exit 1; }
+          for v in 25 21 17; do  # the newest JDK on the machine (the build needs 17 or newer)
+            var="JAVA_HOME_${v}_X64"
+            if [ -n "${!var:-}" ]; then export JAVA_HOME="${!var}"; break; fi
+          done
+          export PURPIE_KEYSTORE_PATH="$RUNNER_TEMP/purpie-release.jks"
+          echo "$PURPIE_KEYSTORE_B64" | base64 -d > "$PURPIE_KEYSTORE_PATH"
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          rm -f "$PURPIE_KEYSTORE_PATH"
+          cp app/build/outputs/apk/release/app-release.apk "purpie-$VERSION.apk"
+      - name: Publish the release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "purpie-$VERSION.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Purpie $VERSION" \
+            --notes "Download purpie-$VERSION.apk on the phone and open it to install (allow installs from your browser or file app when asked)."

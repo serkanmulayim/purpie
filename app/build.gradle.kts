@@ -17,14 +17,29 @@ android {
         applicationId = "app.purpie"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // Set by the release workflow (PURPIE_VERSION_CODE, PURPIE_VERSION_NAME); local builds keep these.
+        versionCode = System.getenv("PURPIE_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("PURPIE_VERSION_NAME") ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Release signing: the key comes only from the environment (the release workflow's secrets), never the repo.
+    val releaseKeystore = System.getenv("PURPIE_KEYSTORE_PATH")
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("PURPIE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PURPIE_KEY_ALIAS")
+                keyPassword = System.getenv("PURPIE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

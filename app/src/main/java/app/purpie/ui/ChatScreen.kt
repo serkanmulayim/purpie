@@ -238,6 +238,10 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
             Composer(input, attached, onInput = { input = it }, onAttach = { picker.launch(arrayOf("*/*")) },
                 onRemoveAttachment = { attached = null },
                 voice = prof?.voice == true, recordingSeconds = recordingSeconds,
+                onVoiceUnavailable = {
+                    android.widget.Toast.makeText(context, "Voice messages are off for this profile. Turn them on " +
+                        "in Hermes (hermes izmir voice on).", android.widget.Toast.LENGTH_LONG).show()
+                },
                 onRecordStart = {
                     if (androidx.core.content.ContextCompat.checkSelfPermission(context,
                             android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -345,7 +349,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
 private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit, onAttach: () -> Unit,
                      onRemoveAttachment: () -> Unit, onSend: () -> Unit, voice: Boolean = false,
                      recordingSeconds: Int? = null, onRecordStart: () -> Boolean = { false },
-                     onRecordEnd: () -> Unit = {}) {
+                     onRecordEnd: () -> Unit = {}, onVoiceUnavailable: () -> Unit = {}) {
     val chat = LocalChatColors.current
     val canSend = input.isNotBlank() || attached != null
     Surface(shape = RoundedCornerShape(24.dp), color = chat.surface,
@@ -389,28 +393,37 @@ private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit
                     Icon(Icons.Filled.Add, "Attach a file")
                 }
                 Spacer(Modifier.weight(1f))
-                if (voice && !canSend) {
-                    // Hold to record a voice message; release to send it (too short: dropped).
-                    val recording = recordingSeconds != null
-                    Surface(shape = androidx.compose.foundation.shape.CircleShape,
-                        color = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(if (recording) 48.dp else 36.dp).pointerInput(Unit) {
-                            detectTapGestures(onPress = {
-                                if (onRecordStart()) {
-                                    tryAwaitRelease()
-                                    onRecordEnd()
-                                }
-                            })
-                        }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Mic, "Hold to record a voice message", modifier = Modifier.size(20.dp))
-                        }
+                // Voice: hold to record, release to send (too short: dropped). Grayed out when this profile has no
+                // voice messages (Izmir's voice switch off, or Hermes's speech-to-text not set up); a tap says why.
+                val recording = recordingSeconds != null
+                Surface(shape = androidx.compose.foundation.shape.CircleShape,
+                    color = when {
+                        recording -> MaterialTheme.colorScheme.error
+                        voice -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    },
+                    contentColor = when {
+                        recording -> MaterialTheme.colorScheme.onError
+                        voice -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
+                    modifier = Modifier.padding(end = 8.dp).size(if (recording) 48.dp else 36.dp).pointerInput(voice) {
+                        detectTapGestures(onPress = {
+                            if (!voice) {
+                                onVoiceUnavailable()
+                            } else if (onRecordStart()) {
+                                tryAwaitRelease()
+                                onRecordEnd()
+                            }
+                        })
+                    }) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Mic, if (voice) "Hold to record a voice message" else "Voice messages are off",
+                            modifier = Modifier.size(20.dp))
                     }
-                } else {
-                    FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Filled.ArrowUpward, "Send", modifier = Modifier.size(20.dp))
-                    }
+                }
+                FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ArrowUpward, "Send", modifier = Modifier.size(20.dp))
                 }
             }
         }

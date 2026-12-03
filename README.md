@@ -27,8 +27,11 @@ Hermes.
 
 ## Get started
 
-1. On the Hermes machine, set up Izmir: [Izmir install](https://github.com/serkanmulayim/izmir#install).
-2. In Purpie: **Add a Hermes** → **Scan QR code**; it pairs as soon as the scan succeeds. Without a camera, paste
+1. Install Purpie on the phone (Android 12 or newer): open the latest
+   [release](https://github.com/serkanmulayim/purpie/releases/latest) on the phone, download `purpie-<version>.apk`
+   and open it. Allow installs from your browser or file app when asked. Later releases install over it.
+2. On the Hermes machine, set up Izmir: [Izmir install](https://github.com/serkanmulayim/izmir#install).
+3. In Purpie: **Add a Hermes** → **Scan QR code**; it pairs as soon as the scan succeeds. Without a camera, paste
    the text printed under the QR in **Or enter it by hand** (with the address if needed) and tap **Pair**.
 
 The phone must reach Izmir's address (same network, Tailscale or an SSH tunnel). Emulator and phone details:
@@ -41,6 +44,10 @@ Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 
 ```
 ./gradlew testDebugUnitTest installDebug
 ```
+
+Releases: **Actions → Release Purpie → Run workflow**, with a version such as `0.2.0` (higher than the last). It runs
+the unit tests, builds the APK signed with the release key (repository secrets) and publishes it as release `v0.2.0`.
+An app installed with `installDebug` has another signature: uninstall it once before installing a release.
 
 ## License
 

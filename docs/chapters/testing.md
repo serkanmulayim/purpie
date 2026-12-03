@@ -34,7 +34,8 @@ from outside an app store until that protection is turned off. The phone reaches
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
 - **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to open it; long-press it for **Save to…** and **Share…**.
 - Long-press a chat to rename or delete it.
-- Voice messages (when Hermes has them on: `hermes izmir voice on`): hold the mic button to record, release to send; Hermes answers in text. Tap a voice message to play it. In the emulator, start it with `-allow-host-audio` to use the computer's microphone.
+- Voice messages (when Hermes has them on: `hermes izmir voice on`, with a speech-to-text model): hold the mic button next to Send to record, release to send; Hermes answers in text. Without them the mic is grayed out.
+- Restart Hermes (`hermes gateway restart`): a banner says it is restarting, then back online; close it with ×. No message lands in the chats. Tap a voice message to play it. In the emulator, start it with `-allow-host-audio` to use the computer's microphone.
 - `/model`, `/reasoning` and `/reload-mcp` arrive as cards: tap a model or a setting.
 - Unread badges: with Hermes's reply arriving while you are on the chat list (e.g. `hermes send --to izmir "hi"` with the [home chat](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#4-home-chat) on), the chat and its profile show a count; opening the chat clears it.
 - Close Purpie, stop Hermes, open Purpie: the chats still open (stored on the phone).

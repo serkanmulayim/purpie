@@ -1,5 +1,7 @@
 package app.purpie
 
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import android.app.Application
 import android.net.Uri
 import android.os.Build
@@ -118,6 +120,7 @@ data class UiState(
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
     val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
     val playing: String? = null, // id of the voice message playing now
+    val notice: String? = null, // a passing notice from Hermes (e.g. "restarting"), shown as a banner until closed
 ) {
     /** Unread messages from Hermes in one conversation. */
     fun unread(serverId: String, profile: String, conversationId: String): Int {
@@ -131,6 +134,9 @@ data class UiState(
         return chats[key]?.unreadTotal(seen[key].orEmpty()) ?: 0
     }
 }
+
+/** Notices older than this (seconds) are not shown: they would arrive after the fact. */
+const val NOTICE_FRESH_S = 600.0
 
 /** Largest file the app uploads (Izmir accepts up to 25 MB). */
 const val MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -306,6 +312,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val chats = _state.value.chats[key]
         setSeen(serverId, profile, "", chats?.conversations?.keys?.maxOfOrNull { chats.newest(it) } ?: 0.0)
     }
+
+    /** Hermes's restart and shutdown notices: the newest recent one becomes a banner (never a chat message). */
+    private fun showNotices(serverId: String, profile: String, events: List<app.purpie.net.Event>) {
+        val now = System.currentTimeMillis() / 1000.0
+        val newest = events.filter { it.kind == "notice" }.lastOrNull { e ->
+            val at = e.data["at"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+            now - at < NOTICE_FRESH_S
+        } ?: return
+        val text = newest.data["text"]?.jsonPrimitive?.contentOrNull ?: return
+        val server = _state.value.servers.firstOrNull { it.id == serverId }
+        val name = server?.profile(profile)?.name ?: profile
+        _state.update { it.copy(notice = "$name · $text") }
+    }
+
+    /** Close the notice banner. */
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
 
     /** Read one profile's read markers from the phone into the state. */
     private suspend fun loadSeen(serverId: String, profile: String) {
@@ -946,6 +968,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
                 more = out.more
                 updateChats(serverId, profile) { it.apply(out.events) }
+                showNotices(serverId, profile, out.events)
                 _state.update { s -> s.copy(typing = s.typing + (key to out.typing.toSet())) }
                 updateProfile(serverId, profile) { it.copy(online = true, problem = null) }
                 failures = 0

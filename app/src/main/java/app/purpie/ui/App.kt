@@ -1,5 +1,16 @@
 package app.purpie.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -46,10 +57,27 @@ fun App(vm: AppViewModel) {
                 is Screen.ServerSettings -> ServerSettingsScreen(state, s.serverId, vm)
             }
         }
+        state.notice?.let { text -> NoticeBanner(text, vm::dismissNotice) }
         state.error?.let { msg ->
             AlertDialog(onDismissRequest = vm::dismissError, confirmButton = {
                 TextButton(onClick = vm::dismissError) { Text("OK") }
             }, title = { Text("Something went wrong") }, text = { Text(msg) })
+        }
+    }
+}
+
+/** A passing notice from Hermes (e.g. it is restarting) at the top of the screen, with a close button. */
+@Composable
+private fun NoticeBanner(text: String, onClose: () -> Unit) {
+    Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.TopCenter) {
+        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 6.dp) {
+            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+            }
         }
     }
 }
