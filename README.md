@@ -45,8 +45,9 @@ Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 
 ./gradlew testDebugUnitTest installDebug
 ```
 
-Releases: **Actions → Release Purpie → Run workflow**, with a version such as `0.2.0` (higher than the last). It runs
-the unit tests, builds the APK signed with the release key (repository secrets) and publishes it as release `v0.2.0`.
+Releases: **Actions → Release Purpie → Run workflow** (patch, minor or major; patch by default). It takes the next
+version after the last `v*` tag (the first is `v0.0.1`), runs the unit tests, builds the APK signed with the release
+key (repository secrets) and publishes it with install steps and the changes since the previous release.
 An app installed with `installDebug` has another signature: uninstall it once before installing a release.
 
 ## License
