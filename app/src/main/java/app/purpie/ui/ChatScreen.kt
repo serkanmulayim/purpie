@@ -65,6 +65,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import app.purpie.data.Card
+import app.purpie.data.CardOption
 import app.purpie.data.ChatItem
 import app.purpie.data.Delivery
 import app.purpie.data.Metrics
@@ -446,7 +447,8 @@ private fun StatsSheet(item: ChatItem, metrics: Metrics, onDismiss: () -> Unit) 
     }
 }
 
-/** An approval or multiple-choice question: the text, then one button per option (and "Other"). */
+/** A card from Hermes: an approval, a question, a setting or model picker, or a confirmation; one button per
+ * option (models grouped by provider, a group opens on tap). */
 @Composable
 private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (String) -> Unit) {
     val open = card.state == "open"
@@ -455,23 +457,19 @@ private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (
         border = androidx.compose.foundation.BorderStroke(1.5.dp, chat.accent.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth().padding(end = 24.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (card.kind == "approval") "Approval needed" else "Hermes asks",
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(when (card.kind) {
+                "approval" -> "Approval needed"
+                "choice" -> "Setting"
+                "model" -> "Model"
+                "confirm" -> "Confirm"
+                else -> "Hermes asks"
+            }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             AgentText { Markdown(content = item.text) }
             if (open) {
-                card.options.forEach { option ->
-                    val danger = option.style == "danger"
-                    if (option.style == "primary") {
-                        Button(onClick = { onAnswer(option.value) }, enabled = enabled,
-                            modifier = Modifier.fillMaxWidth()) { Text(option.label) }
-                    } else {
-                        OutlinedButton(onClick = { onAnswer(option.value) }, enabled = enabled,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = if (danger) ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error) else ButtonDefaults.outlinedButtonColors()) {
-                            Text(option.label)
-                        }
-                    }
+                if (card.options.any { it.group.isNotEmpty() }) {
+                    GroupedOptions(card.options, enabled, onAnswer)
+                } else {
+                    card.options.forEach { option -> OptionButton(option, enabled, onAnswer) }
                 }
                 if (card.other) {
                     TextButton(onClick = { onAnswer("other") }, enabled = enabled) { Text("Other (type your answer)") }
@@ -482,6 +480,39 @@ private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (
                     else -> "No longer open" + (card.answer.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
                 }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/** One card button: filled for "primary" and for the current value, red text for "danger". */
+@Composable
+private fun OptionButton(option: CardOption, enabled: Boolean, onAnswer: (String) -> Unit) {
+    val label = if (option.current) "✓ ${option.label}" else option.label
+    if (option.style == "primary" || option.current) {
+        Button(onClick = { onAnswer(option.value) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text(label)
+        }
+    } else {
+        OutlinedButton(onClick = { onAnswer(option.value) }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            colors = if (option.style == "danger") ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.error) else ButtonDefaults.outlinedButtonColors()) {
+            Text(label)
+        }
+    }
+}
+
+/** Options under group headings (e.g. models by provider); the group holding the current option starts open. */
+@Composable
+private fun GroupedOptions(options: List<CardOption>, enabled: Boolean, onAnswer: (String) -> Unit) {
+    val groups = options.groupBy { it.group }
+    var openGroup by remember(options) { mutableStateOf(options.firstOrNull { it.current }?.group) }
+    groups.forEach { (group, items) ->
+        val expanded = openGroup == group
+        TextButton(onClick = { openGroup = if (expanded) null else group }, modifier = Modifier.fillMaxWidth()) {
+            Text("${if (expanded) "▾" else "▸"} $group (${items.size})", modifier = Modifier.fillMaxWidth())
+        }
+        if (expanded) {
+            items.forEach { option -> OptionButton(option, enabled, onAnswer) }
         }
     }
 }

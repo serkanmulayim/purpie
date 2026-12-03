@@ -145,7 +145,10 @@ class NotifierService : Service() {
         val text = when (m["type"]?.jsonPrimitive?.content) {
             "text" -> body["text"]?.jsonPrimitive?.content ?: return
             "file" -> "📎 " + (body["name"]?.jsonPrimitive?.content ?: "file")
-            "card" -> if (body["state"]?.jsonPrimitive?.content == "open") body["text"]?.jsonPrimitive?.content ?: return else return
+            // Approvals and questions; pickers and confirmations only follow a command typed in the app.
+            "card" -> if (body["state"]?.jsonPrimitive?.content == "open" &&
+                body["kind"]?.jsonPrimitive?.content in setOf("approval", "clarify"))
+                body["text"]?.jsonPrimitive?.content ?: return else return
             else -> return // statistics and unknown kinds
         }
         val card = m["type"]?.jsonPrimitive?.content == "card"

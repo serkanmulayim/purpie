@@ -687,7 +687,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Answer an approval or clarify card; the card closes when Hermes accepts the answer. */
+    /** Answer a card (approval, question, setting, model, confirmation); it closes when Hermes accepts the answer. */
     fun answerCard(serverId: String, profile: String, item: ChatItem, value: String) = task {
         val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
         try {

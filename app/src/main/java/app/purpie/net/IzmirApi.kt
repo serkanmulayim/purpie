@@ -348,7 +348,7 @@ class IzmirApi(
             put("size", size); put("caption", caption); put("voice", voice)
         })
 
-    /** Answer an approval or clarify card with one of its option values (or "other"); returns the updated card. */
+    /** Answer a card with one of its option values (or "other"); returns the updated card. */
     suspend fun answerCard(profile: String, messageId: String, value: String): MessageOut {
         val answer = json.parseToJsonElement(call("POST", "${p(profile)}/cards/$messageId/answer",
             body(CardAnswerIn(value)))).jsonObject

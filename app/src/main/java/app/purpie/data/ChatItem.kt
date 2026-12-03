@@ -29,11 +29,13 @@ data class CardOption(
     val label: String, // button text
     val value: String, // sent back when tapped
     val style: String, // "primary", "danger" or ""
+    val current: Boolean = false, // the active value of a setting or model
+    val group: String = "", // heading it is listed under (a model's provider)
 )
 
 /** An approval or multiple-choice question from Hermes, answered with a tap. */
 data class Card(
-    val kind: String, // "approval" or "clarify"
+    val kind: String, // "approval", "clarify", "choice" (a setting), "model" or "confirm" (a slash command)
     val options: List<CardOption>, // buttons
     val other: Boolean, // also offer "Other" (answer by typing)
     val state: String, // "open", "answered" or "expired"
@@ -116,7 +118,8 @@ fun chatItemOf(m: MessageOut): ChatItem {
             card = Card(
                 kind = body.str("kind") ?: "",
                 options = (body["options"] as? JsonArray).orEmpty().mapNotNull { o ->
-                    (o as? JsonObject)?.let { CardOption(it.str("label") ?: "", it.str("value") ?: "", it.str("style") ?: "") }
+                    (o as? JsonObject)?.let { CardOption(it.str("label") ?: "", it.str("value") ?: "", it.str("style") ?: "",
+                        it["current"]?.jsonPrimitive?.booleanOrNull ?: false, it.str("group") ?: "") }
                 },
                 other = body["other"]?.jsonPrimitive?.booleanOrNull ?: false,
                 state = body.str("state") ?: "open", answer = body.str("answer") ?: ""))
