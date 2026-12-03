@@ -1,6 +1,6 @@
 # Purpie
 
-[![Tests](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml)
+[![Android Tests](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml)
 
 <img src="shared/brand/logo.png" alt="Purpie logo" width="160">
 
@@ -48,7 +48,7 @@ cd android && ./gradlew testDebugUnitTest installDebug
 Folders: `android/` (Android app), `ios/` (iPhone and iPad app), `shared/` (logo, icon and Izmir's test vectors,
 used by both).
 
-Releases: **Actions → Release Purpie → Run workflow** (patch, minor or major; patch by default). It takes the next
+Releases: **Actions → Android Release → Run workflow** (patch, minor or major; patch by default). It takes the next
 version after the last `v*` tag (the first is `v0.0.1`), runs the unit tests, builds the APK signed with the release
 key (repository secrets) and publishes it with install steps and the changes since the previous release.
 An app installed with `installDebug` has another signature: uninstall it once before installing a release.

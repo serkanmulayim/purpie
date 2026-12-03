@@ -1,7 +1,7 @@
-# The "Release Purpie" button (Actions → Release Purpie → Run workflow): picks the next version from the last v* tag
+# The "Android Release" button (Actions → Android Release → Run workflow): picks the next version from the last v* tag
 # (patch by default; the first release is 0.0.1), runs the unit tests, builds the APK signed with the release key
 # (repository secrets) and publishes it as a GitHub release with install steps and the changes since the last one.
-name: Release Purpie
+name: Android Release
 
 on:
   workflow_dispatch:

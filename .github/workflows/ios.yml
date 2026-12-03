@@ -1,6 +1,6 @@
 # Purpie iOS on every push and pull request that changes ios/ or shared/: the unit tests (crypto vectors, signing, pinning, sync,
 # cache, voice) and a Simulator build, then the UI tests of the whole app against a real Izmir (its echo gateway).
-name: iOS
+name: iOS Tests
 
 on:
   push:
