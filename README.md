@@ -4,7 +4,7 @@
 
 <img src="docs/logo.png" alt="Purpie logo" width="160">
 
-Android app for chatting with your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) through the
+Android, iPhone and iPad app for chatting with your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) through the
 [Izmir](https://github.com/serkanmulayim/izmir) plugin. There is no Purpie server: the app talks directly to your
 Hermes.
 
@@ -49,6 +49,20 @@ Releases: **Actions → Release Purpie → Run workflow** (patch, minor or major
 version after the last `v*` tag (the first is `v0.0.1`), runs the unit tests, builds the APK signed with the release
 key (repository secrets) and publishes it with install steps and the changes since the previous release.
 An app installed with `installDebug` has another signature: uninstall it once before installing a release.
+
+## iPhone and iPad
+
+The iOS app is in [`ios/`](ios) (iOS 17 or newer). It has the same features. Its device keys are held in the
+Secure Enclave. Notifications come from background checks, which iOS schedules (Settings → Notifications).
+Building requires Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
+
+```
+cd ios && xcodegen && open Purpie.xcodeproj
+```
+
+Put your Apple team id (Xcode → Settings → Accounts) in `ios/Config/Local.xcconfig` as
+`DEVELOPMENT_TEAM = <id>`, connect the iPhone or iPad and press **Run**. Details:
+[testing](docs/chapters/testing.md#6-iphone-and-ipad).
 
 ## License
 

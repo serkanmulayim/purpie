@@ -1,0 +1,230 @@
+import PurpieKit
+import SwiftUI
+
+/// Home: the selected Hermes's profiles; tap one for its chats.
+struct HomeScreen: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+
+    var body: some View {
+        let selected = model.servers.first { $0.id == model.selectedServerId } ?? model.servers.first
+        VStack(spacing: 0) {
+            TopBar(title: { HermesPicker(selected: selected) }, actions: {
+                Button { model.go(.settings(back: .home)) } label: { Image(systemName: "gearshape").font(.title3).frame(width: 40, height: 40) }
+                    .accessibilityLabel("Settings").accessibilityIdentifier("settings")
+            })
+            if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
+            if let s = selected {
+                if s.unauthorized {
+                    PairAgain(server: s)
+                } else if s.online && s.profiles.isEmpty {
+                    ConfigureProfiles(server: s)
+                } else {
+                    profiles(s)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The profile list of [s], with its reachability.
+    @ViewBuilder private func profiles(_ s: ServerUi) -> some View {
+        if !s.online {
+            Text(s.problem ?? "Connecting…").font(.footnote).foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
+        } else if let notice = s.notice {
+            Text("⚠ \(notice)").font(.footnote).foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        SectionTitle(text: "Profiles")
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(s.profiles) { p in
+                    Button { model.go(.conversations(serverId: s.id, profile: p.id)) } label: {
+                        HStack(spacing: 14) {
+                            Avatar(name: p.name)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name).font(.headline).foregroundStyle(c.text)
+                                let n = model.chats[chatKey(s.id, p.id)]?.conversations.count ?? 0
+                                Text(p.online ? "\(n) chat\(n == 1 ? "" : "s")" : (p.problem ?? "Connecting…"))
+                                    .font(.footnote).foregroundStyle(c.secondary).lineLimit(2)
+                            }
+                            Spacer()
+                            UnreadBadge(count: model.unreadTotal(s.id, p.id))
+                            OnlineDot(online: p.online)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("profile-\(p.id)")
+                    Separator().padding(.leading, 70)
+                }
+            }
+        }
+    }
+}
+
+/// Top-bar title that opens a menu of paired Hermes deployments (and "Add a Hermes").
+struct HermesPicker: View {
+    @Environment(AppModel.self) private var model // app state
+    let selected: ServerUi? // shown now
+
+    var body: some View {
+        Menu {
+            ForEach(model.servers) { s in
+                Button { model.selectServer(s.id) } label: {
+                    Label("\(s.name) — \(s.url.replacingOccurrences(of: "https://", with: ""))",
+                          systemImage: s.id == selected?.id ? "checkmark" : (s.online ? "circle.fill" : "circle"))
+                }
+            }
+            Divider()
+            Button { model.go(.addServer()) } label: { Label("Add a Hermes", systemImage: "plus") }
+        } label: {
+            HStack(spacing: 8) {
+                OnlineDot(online: selected?.online == true)
+                Text(selected?.name ?? "Purpie").font(.headline).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.bold())
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+        }
+        .accessibilityLabel("Choose Hermes")
+    }
+}
+
+/// Round initial for a profile.
+struct Avatar: View {
+    @Environment(\.chat) private var c // colors
+    let name: String // profile name
+
+    var body: some View {
+        let initial = name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased()
+        Text(initial.isEmpty ? "H" : initial).font(.headline).foregroundStyle(c.onAccentContainer)
+            .frame(width: 40, height: 40).background(Circle().fill(c.accentContainer))
+    }
+}
+
+/// Shown when the Hermes has no profile with Izmir enabled: what to run on the Hermes machine.
+struct ConfigureProfiles: View {
+    @Environment(\.chat) private var c // colors
+    let server: ServerUi // the reachable Hermes
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Configure Hermes for profiles").font(.title2.weight(.semibold))
+                Text("\(server.name) is reachable, but no profile serves the app yet. On the Hermes machine, enable Izmir " +
+                     "for each profile you want to chat with (they share one port), then restart the gateway:")
+                Text("hermes -p <profile> izmir setup\nhermes gateway restart\nhermes -p <profile> izmir status")
+                    .font(.footnote.monospaced()).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(c.accentContainer.opacity(0.6)))
+                Text("A profile without its own copy of the plugin needs it first: install the plugin for that profile and run " +
+                     "`hermes -p <profile> plugins enable izmir`. Profiles appear here within a minute.")
+                    .font(.footnote).foregroundStyle(c.secondary)
+            }
+            .foregroundStyle(c.text).padding(24)
+        }
+    }
+}
+
+/// Shown when the Hermes refused this device (revoked, or paired before a reset).
+struct PairAgain: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+    let server: ServerUi // the refusing Hermes
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair again").font(.title2.weight(.semibold))
+            Text("\(server.name) no longer accepts this device (it was revoked, or paired with an older version). Create a new " +
+                 "code on the Hermes machine with `hermes izmir pair` and pair again.")
+            Button("Pair again") { model.go(.addServer(repairId: server.id)) }.buttonStyle(PrimaryButtonStyle())
+        }
+        .foregroundStyle(c.text).padding(24).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Conversations of one profile; long-press one to rename or delete it.
+struct ConversationsScreen: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+    let serverId: String // the Hermes
+    let profile: String // the profile
+    @State private var renaming: ConversationUi? // chat whose rename dialog is open
+    @State private var newName = "" // typed name
+    @State private var deleting: ConversationUi? // chat whose delete dialog is open
+
+    var body: some View {
+        let server = model.servers.first { $0.id == serverId }
+        let prof = server?.profile(profile)
+        let list = model.chats[chatKey(serverId, profile)]?.conversationList() ?? []
+        VStack(spacing: 0) {
+            TopBar(onBack: { model.go(.home) }) {
+                BarTitle(title: prof?.name ?? profile, subtitle: server?.name, online: prof?.online == true)
+            }
+            if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
+            if prof?.online == false, let problem = prof?.problem {
+                Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            if list.isEmpty {
+                Text("No conversations yet. Tap + to start one.").foregroundStyle(c.text).padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("Long-press a chat to rename or delete it.").font(.caption2).foregroundStyle(c.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16).padding(.top, 8)
+            }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(list) { conv in row(conv) }
+                }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Button { model.newConversation(serverId, profile) } label: {
+                Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(c.onAccentContainer)
+                    .frame(width: 56, height: 56).background(RoundedRectangle(cornerRadius: 16).fill(c.accentContainer).shadow(radius: 3))
+            }
+            .accessibilityLabel("New chat").accessibilityIdentifier("newChat").padding(20)
+        }
+        .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name, e.g. Home", text: $newName)
+            Button("Save") {
+                if let conv = renaming { model.renameConversation(serverId, profile, conv.id, String(newName.prefix(60))) }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+        .alert("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let conv = deleting { model.deleteConversation(serverId, profile, conv.id) }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text("“\(deleting?.title ?? "")” is deleted everywhere: its messages and files, Hermes's own session history for it, " +
+                 "and the copy on every paired device. This cannot be undone.")
+        }
+    }
+
+    /// One chat row: title, time, unread count; long-press for rename and delete.
+    private func row(_ conv: ConversationUi) -> some View {
+        let unread = model.unread(serverId, profile, conv.id)
+        return VStack(spacing: 0) {
+            Button { model.go(.chat(serverId: serverId, profile: profile, conversationId: conv.id)) } label: {
+                HStack {
+                    Text(conv.title).font(.body.weight(unread > 0 ? .bold : .regular)).foregroundStyle(c.text).lineLimit(1)
+                    Spacer(minLength: 12)
+                    Text(whenText(conv.updated)).font(.caption).foregroundStyle(unread > 0 ? c.accent : c.secondary)
+                    UnreadBadge(count: unread)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("chatRow")
+            .contextMenu {
+                Button { newName = conv.title; renaming = conv } label: { Label("Rename", systemImage: "pencil") }
+                Button(role: .destructive) { deleting = conv } label: { Label("Delete", systemImage: "trash") }
+            }
+            Separator().padding(.horizontal, 16)
+        }
+    }
+}

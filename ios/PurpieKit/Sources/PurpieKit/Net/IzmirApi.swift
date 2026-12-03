@@ -1,0 +1,353 @@
+import Foundation
+
+/// Non-2xx answer from an Izmir server; [message] is the server's explanation when it gave one.
+public struct ApiError: Error, LocalizedError {
+    public let code: Int // HTTP status
+    public let message: String // readable text
+
+    /// The message, for alerts.
+    public var errorDescription: String? { message }
+}
+
+/// A network problem (not reachable, or an answer not signed by this Izmir).
+public struct NetError: Error, LocalizedError {
+    public let message: String // readable text
+
+    /// An error with a message.
+    public init(_ message: String) { self.message = message }
+
+    /// The message, for alerts.
+    public var errorDescription: String? { message }
+}
+
+/// One HTTP exchange: what IzmirApi needs from the network (URLSession in the app, a fake Izmir in tests).
+public protocol Transport: Sendable {
+    /// Send [request]; returns (status, response headers, body).
+    func send(_ request: URLRequest) async throws -> (Int, [String: String], Data)
+}
+
+/// Result of pairing: this device's id and its keys.
+public struct PairResult: Sendable {
+    public let deviceId: String // this device's id on the server
+    public let keyring: Keyring // device keys, Izmir's key and the KEKs
+}
+
+/// Izmir's clock minus this device's, per base URL (seconds); set after a "bad_time" refusal.
+private actor ClockOffsets {
+    static let shared = ClockOffsets() // process-wide
+    private var offsets: [String: Int64] = [:] // base URL → offset
+
+    /// The offset for [url] (0 when unknown).
+    func get(_ url: String) -> Int64 { offsets[url] ?? 0 }
+
+    /// Remember the offset for [url].
+    func set(_ url: String, _ value: Int64) { offsets[url] = value }
+}
+
+/// Client for one paired Hermes (all its profiles). Every call after pairing is signed with this device's signing key
+/// (Secure Enclave), and every answer must carry Izmir's signature for that call, made with the pairing key from the QR
+/// (otherwise it is treated as a network error).
+///
+/// Encryption happens here: message bodies, titles and files leave sealed and arrive opened, so the rest of the app
+/// sees plain bodies and titles. [onKeysChanged] runs after new KEKs arrived.
+public final class IzmirApi: Sendable {
+    /// The Izmir protocol this app speaks (sent on every call as X-Izmir-Protocol).
+    public static let protocolVersion = 1
+
+    private static let unsigned: Set<String> = ["/v1/pair"] // the only call a paired app never signs
+
+    private let baseUrl: String // server base URL, no trailing slash
+    private let keyring: Keyring? // this device's keys; nil before pairing (calls are then unsigned)
+    private let onKeysChanged: @Sendable () -> Void // persist the keyring after a rotation
+    private let http: Transport // network (pinned URLSession, or a fake in tests)
+    private let token: String? // before pairing, when Izmir has a passphrase: the token derived from it
+
+    /// A client for [baseUrl].
+    public init(_ baseUrl: String, keyring: Keyring? = nil, onKeysChanged: @escaping @Sendable () -> Void = {},
+                http: Transport, token: String? = nil) {
+        self.baseUrl = baseUrl
+        self.keyring = keyring
+        self.onKeysChanged = onKeysChanged
+        self.http = http
+        self.token = token
+    }
+
+    /// Body text of an error response as a readable sentence.
+    static func errorText(_ code: Int, _ body: Data) -> String {
+        if let message = (try? JSON.parse(body))?["error"]?["message"]?.string { return message }
+        switch code {
+        case 401: return "This device is not paired (or was revoked). Pair it again."
+        case 404: return "Not found (wrong address, or that profile no longer runs Izmir)."
+        default: return "Server answered HTTP \(code)."
+        }
+    }
+
+    /// Execute a request; returns the body or throws [ApiError].
+    private func call(_ method: String, _ path: String, body: Data? = nil, contentType: String = "application/json") async throws -> Data {
+        let (code, bytes) = try await exchange(method, path, body: body, contentType: contentType)
+        guard (200...299).contains(code) else { throw ApiError(code: code, message: Self.errorText(code, bytes)) }
+        return bytes
+    }
+
+    /// Execute a request and parse the JSON answer.
+    private func callJSON(_ method: String, _ path: String, body: JSON? = nil) async throws -> JSON {
+        try JSON.parse(try await call(method, path, body: body?.data))
+    }
+
+    /// Send one request, signed when paired, and return (HTTP status, body). Throws [NetError] when a signed call's
+    /// answer is not signed by this Izmir. A "bad_time" refusal (clock off by over 5 minutes) is retried once with
+    /// Izmir's clock.
+    private func exchange(_ method: String, _ path: String, body: Data?, contentType: String = "application/json",
+                          retry: Bool = true) async throws -> (Int, Data) {
+        let bare = String(path.split(separator: "?", maxSplits: 1).first ?? "")
+        let ring = Self.unsigned.contains(bare) ? nil : keyring
+        let bytes = body ?? Data()
+        guard let url = URL(string: baseUrl + path), let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { throw NetError("Bad address: \(baseUrl)") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue(String(Self.protocolVersion), forHTTPHeaderField: "X-Izmir-Protocol")
+        if body != nil {
+            req.httpBody = bytes
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        let nonce = IzmirCrypto.newNonce()
+        if ring == nil, let token { req.setValue(token, forHTTPHeaderField: "X-Izmir-Token") }
+        if let ring {
+            let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
+            let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
+            let text = IzmirCrypto.requestString(method, target, time, nonce, bytes)
+            req.setValue(ring.deviceId, forHTTPHeaderField: "X-Izmir-Device")
+            req.setValue(time, forHTTPHeaderField: "X-Izmir-Time")
+            req.setValue(nonce, forHTTPHeaderField: "X-Izmir-Nonce")
+            req.setValue(IzmirCrypto.b64e(try ring.device.sign(Data(text.utf8))), forHTTPHeaderField: "X-Izmir-Signature")
+        }
+        let (code, headers, out) = try await http.send(req)
+        guard let ring else { return (code, out) }
+        let signature = headers.first { $0.key.lowercased() == "x-izmir-signature" }?.value ?? ""
+        // An Izmir from before signed health checks answers health unsigned: accepted for health only.
+        if signature.isEmpty, comps.percentEncodedPath == "/v1/health", code == 200 { return (code, out) }
+        guard IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, code, out), signature) else {
+            throw NetError("The answer was not signed by your Izmir (HTTP \(code)). Check the address.")
+        }
+        if code == 401, retry, let serverTime = (try? JSON.parse(out))?["server_time"]?.int {
+            await ClockOffsets.shared.set(baseUrl, serverTime - Int64(Date().timeIntervalSince1970))
+            return try await exchange(method, path, body: body, contentType: contentType, retry: false)
+        }
+        return (code, out)
+    }
+
+    /// Health check; returns (round trip in ms, compatibility). Throws when the address is not an Izmir server or when
+    /// this app and that Izmir cannot talk (the message says which one to update).
+    public func health() async throws -> (Int, Compat) {
+        let start = Date()
+        let h: JSON
+        do {
+            h = try JSON.parse(try await call("GET", "/v1/health"))
+        } catch let e as ApiError {
+            throw e
+        } catch {
+            throw NetError("Can't reach \(baseUrl). Is Hermes running, and is the address right? (\(error.localizedDescription))")
+        }
+        guard h["server"]?.string == "izmir" else { throw NetError("Not an Izmir server at this address.") }
+        let compat = Compat.of(ProtocolRange(json: h["protocol"]))
+        if compat.blocking { throw NetError(compat.notice ?? "") }
+        return (Int(Date().timeIntervalSince(start) * 1000), compat)
+    }
+
+    /// Pairing handshake with the code and server key from a pairing QR and this device's new [device] keys; [psk]: the
+    /// passphrase key when the QR asks for a passphrase.
+    public func pair(_ pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys,
+                     psk: Data = Data()) async throws -> PairResult {
+        let hs = try IzmirCrypto.Handshake(pairing, psk: psk)
+        let answer = try await callJSON("POST", "/v1/pair", body: try hs.request(deviceName: deviceName, device: device))
+        do {
+            let ring = try Keyring.fromPairing(try hs.finish(answer), device: device, serverKey: pairing.serverKey)
+            return PairResult(deviceId: ring.deviceId, keyring: ring)
+        } catch {
+            throw NetError("This server's answer could not be verified. Is the address right?")
+        }
+    }
+
+    /// Fetch the KEKs again (after a rotation, or for a message with an unknown key id).
+    public func refreshKeys() async throws {
+        try keys().take(try await callJSON("GET", "/v1/keys"))
+        onKeysChanged()
+    }
+
+    /// The keyring, or an error when this client is not paired.
+    private func keys() throws -> Keyring {
+        guard let keyring else { throw NetError("Not paired.") }
+        return keyring
+    }
+
+    /// A wire message (body sealed in "enc") as one with a plain "body"; unreadable ones say so.
+    func openMessage(_ m: JSON) -> JSON {
+        let conv = m["conversation_id"]?.string ?? ""
+        let id = m["id"]?.string ?? ""
+        let sender = m["sender"]?.string ?? ""
+        let type = m["type"]?.string ?? ""
+        do {
+            let ring = try keys()
+            let plain = try IzmirCrypto.openEnvelope(m["enc"], kekFor: ring.kek) {
+                IzmirCrypto.msgAad(conv, id, sender, type, $0)
+            }
+            return m.with("body", try JSON.parse(plain))
+        } catch {
+            return m.with("type", "text").with("body", obj(("text", "🔒 This message could not be decrypted.")))
+        }
+    }
+
+    /// A wire conversation (title sealed) as one with a plain title.
+    func openConversation(_ c: JSON) -> JSON {
+        let id = c["id"]?.string ?? ""
+        let title: String
+        if let ring = keyring,
+           let plain = try? IzmirCrypto.openEnvelope(c["title"], kekFor: ring.kek, aads: { IzmirCrypto.titleAad(id, $0) }) {
+            title = String(decoding: plain, as: UTF8.self)
+        } else {
+            title = "🔒 Chat"
+        }
+        return c.with("title", .string(title))
+    }
+
+    /// Whether [element] names a KEK this device does not have.
+    private func unknownKey(_ element: JSON) -> Bool {
+        switch element {
+        case let .object(pairs):
+            if case let .string(k)? = element["kek"], keyring?.kek(k) == nil { return true }
+            return pairs.contains { unknownKey($0.1) }
+        case let .array(items): return items.contains { unknownKey($0) }
+        default: return false
+        }
+    }
+
+    /// Fetch keys first if [element] uses one this device lacks (after a rotation on the server).
+    private func ensureKeys(_ element: JSON) async {
+        if unknownKey(element) { try? await refreshKeys() }
+    }
+
+    /// Profiles this Hermes serves right now.
+    public func profiles() async throws -> [ProfileOut] {
+        (try await callJSON("GET", "/v1/profiles"))["profiles"]?.array?.map {
+            ProfileOut(id: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "", voice: $0["voice"]?.bool ?? false)
+        } ?? []
+    }
+
+    /// Path prefix of one profile.
+    private func p(_ profile: String) -> String { "/v1/p/\(profile)" }
+
+    /// Encrypt and upload a file into a conversation; returns (file id, file key) for the following [sendFile].
+    public func upload(profile: String, conversationId: String, bytes: Data) async throws -> (String, Data) {
+        let fileId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let key = IzmirCrypto.newKey()
+        let sealed = try IzmirCrypto.sealFile(key, fileId, bytes)
+        _ = try await call("POST", "\(p(profile))/files?conversation_id=\(conversationId)&id=\(fileId)", body: sealed,
+                           contentType: "application/octet-stream")
+        return (fileId, key)
+    }
+
+    /// Download a file as Izmir stores it (still encrypted), to keep on the device.
+    public func downloadSealed(profile: String, fileId: String) async throws -> Data {
+        try await call("GET", "\(p(profile))/files/\(fileId)")
+    }
+
+    /// Profile's slash commands.
+    public func commands(profile: String) async throws -> [Command] {
+        (try await callJSON("GET", "\(p(profile))/commands"))["commands"]?.array?.map {
+            Command(name: $0["name"]?.string ?? "", description: $0["description"]?.string ?? "", args: $0["args"]?.string ?? "")
+        } ?? []
+    }
+
+    /// Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened.
+    private func sendSealed(profile: String, id: String, conversationId: String, type: String, plain: JSON) async throws -> MessageOut {
+        let ring = try keys()
+        let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), plain.data) {
+            IzmirCrypto.msgAad(conversationId, id, "user", type, $0)
+        }
+        let req = obj(("id", .string(id)), ("conversation_id", .string(conversationId)), ("type", .string(type)), ("enc", env))
+        let answer = try await callJSON("POST", "\(p(profile))/messages", body: req)
+        await ensureKeys(answer)
+        return MessageOut(json: openMessage(answer["message"] ?? .object([])))
+    }
+
+    /// Send a text message (or /command).
+    public func sendText(profile: String, id: String, conversationId: String, text: String) async throws -> MessageOut {
+        try await sendSealed(profile: profile, id: id, conversationId: conversationId, type: "text", plain: obj(("text", .string(text))))
+    }
+
+    /// Send a message carrying an uploaded file (its key travels inside the sealed body).
+    public func sendFile(profile: String, id: String, conversationId: String, fileId: String, key: Data, name: String,
+                         mime: String, size: Int64, caption: String, voice: Bool = false) async throws -> MessageOut {
+        try await sendSealed(profile: profile, id: id, conversationId: conversationId, type: "file", plain: obj(
+            ("file_id", .string(fileId)), ("key", .string(IzmirCrypto.b64e(key))), ("name", .string(name)),
+            ("mime", .string(mime)), ("size", .int(size)), ("caption", .string(caption)), ("voice", .bool(voice))))
+    }
+
+    /// Answer a card with one of its option values (or "other"); returns the updated card.
+    public func answerCard(profile: String, messageId: String, value: String) async throws -> MessageOut {
+        let answer = try await callJSON("POST", "\(p(profile))/cards/\(messageId)/answer", body: obj(("value", .string(value))))
+        await ensureKeys(answer)
+        return MessageOut(json: openMessage(answer["message"] ?? .object([])))
+    }
+
+    /// Rename a conversation of one profile (the title is sealed).
+    public func renameConversation(profile: String, conversationId: String, title: String) async throws {
+        let ring = try keys()
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), Data(clean.utf8)) {
+            IzmirCrypto.titleAad(conversationId, $0)
+        }
+        _ = try await call("PATCH", "\(p(profile))/conversations/\(conversationId)", body: obj(("title", env)).data)
+    }
+
+    /// Delete a conversation of one profile (messages and files on the Hermes machine too).
+    public func deleteConversation(profile: String, conversationId: String) async throws {
+        _ = try await call("DELETE", "\(p(profile))/conversations/\(conversationId)")
+    }
+
+    /// Events of one profile after [cursor], opened; waits up to [wait] seconds for new ones.
+    public func sync(profile: String, cursor: Int64, wait: Int) async throws -> SyncOut {
+        try await openSync(try await syncRaw(profile: profile, cursor: cursor, wait: wait))
+    }
+
+    /// A sync answer as Izmir sent it (bodies and titles still encrypted), for the local cache.
+    public func syncRaw(profile: String, cursor: Int64, wait: Int) async throws -> JSON {
+        try await callJSON("GET", "\(p(profile))/sync?cursor=\(cursor)&wait=\(wait)")
+    }
+
+    /// Open a raw sync answer (fetching new keys first if it names one this device lacks).
+    public func openSync(_ answer: JSON) async throws -> SyncOut {
+        await ensureKeys(answer)
+        let events = (answer["events"]?.array ?? []).map { e -> Event in
+            let data = e["data"] ?? .object([])
+            let opened: JSON
+            switch e["kind"]?.string {
+            case "message": opened = openMessage(data)
+            case "conversation": opened = openConversation(data)
+            default: opened = data
+            }
+            return Event(seq: e["seq"]?.int ?? 0, kind: e["kind"]?.string ?? "", data: opened)
+        }
+        return SyncOut(events: events, cursor: answer["cursor"]?.int ?? 0, more: answer["more"]?.bool ?? false,
+                       typing: answer["typing"]?.array?.compactMap(\.string) ?? [], boot: answer["boot"]?.string ?? "")
+    }
+
+    /// One page of conversations, newest activity first, as Izmir sent it: {conversations, more}.
+    public func conversationsPage(profile: String, before: String = "", limit: Int = 50) async throws -> JSON {
+        try await callJSON("GET", "\(p(profile))/conversations?limit=\(limit)" + (before.isEmpty ? "" : "&before=\(before)"))
+    }
+
+    /// One page of a conversation's messages, newest first, as Izmir sent it: {messages, more}.
+    public func messagesPage(profile: String, conversationId: String, before: String = "", limit: Int = 50) async throws -> JSON {
+        try await callJSON("GET", "\(p(profile))/conversations/\(conversationId)/messages?limit=\(limit)" +
+                           (before.isEmpty ? "" : "&before=\(before)"))
+    }
+
+    /// Wire conversations and messages (e.g. from the cache or a page) as sync events, opened for display.
+    public func openStored(conversations: [JSON], messages: [JSON]) async throws -> [Event] {
+        let events = conversations.map { obj(("seq", 0), ("kind", "conversation"), ("data", $0)) } +
+            messages.map { obj(("seq", 0), ("kind", "message"), ("data", $0)) }
+        return try await openSync(obj(("events", .array(events)), ("cursor", 0))).events
+    }
+}

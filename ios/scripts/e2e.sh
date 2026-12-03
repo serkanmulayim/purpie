@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Runs Purpie iOS's UI tests against a real Izmir: the echo gateway (izmir/tools/echo_gateway.py) answers instead of a
+# model. Finds or downloads Izmir and hermes-agent (at Izmir's pinned commit), prepares Hermes's test environment,
+# starts the gateway, makes one pairing code per test, runs the tests and stops everything again.
+#
+#   ios/scripts/e2e.sh                                   # iPad simulator
+#   DEVICE="iPhone 17" ios/scripts/e2e.sh                # another simulator
+#   IZMIR_DIR=… HERMES_AGENT_DIR=… ios/scripts/e2e.sh    # existing checkouts
+#   SHOTS=/tmp/shots ios/scripts/e2e.sh                  # also save screenshots there
+#   ONLY=testApprovalCard ios/scripts/e2e.sh             # one test
+set -euo pipefail
+
+IOS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="${WORK:-$IOS/build/e2e}" # downloads, the gateway's home and logs
+DEVICE="${DEVICE:-iPad Air 11-inch (M4)}" # the default, or any available iPad when this one is missing
+PORT="${PORT:-8790}"
+CODES="${CODES:-30}" # pairing codes made for the tests (one per test, plus spares)
+mkdir -p "$WORK"
+
+# Find a checkout, or download it (git URL, ref) into the work folder.
+checkout() {
+    local dir="$1" url="$2" ref="$3"
+    if [ ! -d "$dir/.git" ] && [ ! -f "$dir/.git" ]; then
+        echo "Downloading $url at ${ref:0:12} into $dir ..."
+        git init -q "$dir"
+        git -C "$dir" fetch -q --depth 1 "$url" "$ref"
+        git -C "$dir" checkout -q FETCH_HEAD
+    fi
+}
+
+# Izmir: an explicit checkout, the sibling of this repo, or a download of main.
+IZMIR="${IZMIR_DIR:-}"
+[ -z "$IZMIR" ] && [ -d "$IOS/../../izmir/tools" ] && IZMIR="$(cd "$IOS/../../izmir" && pwd)"
+if [ -z "$IZMIR" ]; then
+    IZMIR="$WORK/izmir"
+    checkout "$IZMIR" https://github.com/serkanmulayim/izmir.git main
+fi
+
+# hermes-agent: an explicit checkout, the sibling one, or a download at Izmir's pin.
+AGENT="${HERMES_AGENT_DIR:-}"
+[ -z "$AGENT" ] && [ -d "$IZMIR/../hermes-agent/hermes_cli" ] && AGENT="$(cd "$IZMIR/../hermes-agent" && pwd)"
+if [ -z "$AGENT" ]; then
+    AGENT="$WORK/hermes-agent"
+    checkout "$AGENT" https://github.com/NousResearch/hermes-agent.git "$(tr -d '[:space:]' < "$IZMIR/tests/hermes-agent.pin")"
+fi
+
+# Hermes's isolated test environment (quick when it is already current), and its Python.
+(cd "$AGENT" && ./setup-hermes.sh --runtime-only --test-environment >"$WORK/setup.log" 2>&1) || {
+    tail -30 "$WORK/setup.log"; echo "Preparing Hermes's test environment failed." >&2; exit 1; }
+PY="$(ls -td "$HOME"/.hermes/installs/*/test-environment/gen-*/venv/bin/python 2>/dev/null | head -1)"
+[ -x "$PY" ] || { echo "No Hermes test environment Python found." >&2; exit 1; }
+
+# The echo gateway in a fresh home; stopped on exit, also after a failure or Ctrl-C.
+HOME_DIR="$WORK/echo-home"
+CONTROL="$WORK/control" # a test writes "restart" here; the gateway is then restarted (same home and keys)
+rm -rf "$HOME_DIR" "$CONTROL"
+mkdir -p "$CONTROL"
+cleanup() {
+    [ -n "${WATCHER:-}" ] && kill "$WATCHER" 2>/dev/null
+    [ -f "$WORK/gateway.pid" ] && kill "$(cat "$WORK/gateway.pid")" 2>/dev/null
+    true
+}
+trap cleanup EXIT INT TERM
+
+# Start the gateway and wait for its pairing text (it prints one at every start).
+start_gateway() {
+    : >"$WORK/gateway.log"
+    (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
+        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5) >>"$WORK/gateway.log" 2>&1 &
+    echo $! >"$WORK/gateway.pid"
+    for _ in $(seq 1 60); do
+        grep -q "izmir1\." "$WORK/gateway.log" 2>/dev/null && return 0
+        kill -0 "$(cat "$WORK/gateway.pid")" 2>/dev/null || break
+        sleep 1
+    done
+    cat "$WORK/gateway.log"
+    echo "The echo gateway did not start." >&2
+    return 1
+}
+start_gateway
+echo "Echo gateway running on 127.0.0.1:$PORT."
+
+# Restart the gateway when a test asks (a restart of Hermes, as the app sees it).
+(
+    while true; do
+        if [ -f "$CONTROL/restart" ]; then
+            rm -f "$CONTROL/restart" "$CONTROL/restarted"
+            kill "$(cat "$WORK/gateway.pid")" 2>/dev/null
+            sleep "$(cat "$CONTROL/down-seconds" 2>/dev/null || echo 3)"
+            start_gateway >/dev/null && touch "$CONTROL/restarted"
+        fi
+        sleep 0.5
+    done
+) &
+WATCHER=$!
+
+# One pairing code per test (they last 5 minutes after the gateway's clock, so make them now).
+PAIRING=$(cd "$AGENT" && HERMES_HOME="$HOME_DIR" PYTHONPATH="$AGENT" "$PY" "$IOS/scripts/pair_codes.py" "$CODES" --address "127.0.0.1:$PORT" | paste -sd, -)
+
+# Build and run the UI tests on a fresh simulator install. Simulator builds are signed to run locally (no Apple
+# account needed); unsigned ones would get no Keychain, which holds the device keys.
+cd "$IOS"
+command -v xcodegen >/dev/null && xcodegen generate --quiet
+if ! xcrun simctl list devices available | grep -qF "    $DEVICE ("; then
+    DEVICE="$(xcrun simctl list devices available | grep -E "^ +iPad" | head -1 | sed -E 's/^ +(.*) \([0-9A-F-]+\).*/\1/')"
+    echo "Using the simulator $DEVICE."
+fi
+xcrun simctl boot "$DEVICE" 2>/dev/null || true
+xcrun simctl uninstall "$DEVICE" app.purpie 2>/dev/null || true
+TEST_RUNNER_PAIRING="$PAIRING" TEST_RUNNER_HOST=127.0.0.1 TEST_RUNNER_PORT="$PORT" TEST_RUNNER_SHOTS="${SHOTS:-}" \
+    TEST_RUNNER_CONTROL="$CONTROL" \
+    xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination "platform=iOS Simulator,name=$DEVICE" \
+    ${ONLY:+-only-testing:PurpieUITests/EchoFlowTests/$ONLY} -derivedDataPath build/dd -resultBundlePath "$WORK/result-$(date +%s).xcresult" test 2>&1 | tee "$WORK/xcodebuild.log" | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)"
+exit "${PIPESTATUS[0]}"

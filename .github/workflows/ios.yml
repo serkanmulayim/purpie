@@ -1,0 +1,64 @@
+# Purpie iOS on every push and pull request that changes ios/: the unit tests (crypto vectors, signing, pinning, sync,
+# cache, voice) and a Simulator build, then the UI tests of the whole app against a real Izmir (its echo gateway).
+name: iOS
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use the newest Xcode on the machine
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: Run the unit tests
+        working-directory: ios/PurpieKit
+        run: swift test
+      - name: Build the app for the Simulator
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build-for-testing
+
+  e2e:
+    needs: ios
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use the newest Xcode on the machine
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          brew install xcodegen
+      - name: Run the UI tests against Izmir's echo gateway
+        env:
+          SHOTS: ${{ runner.temp }}/shots
+        run: ios/scripts/e2e.sh
+      - name: Keep the screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ios-e2e
+          path: |
+            ${{ runner.temp }}/shots
+            ios/build/e2e/*.xcresult
+            ios/build/e2e/*.log
+          retention-days: 14

@@ -1,9 +1,12 @@
-# Runs Purpie's unit tests (crypto vectors, signing, pinning, sync, addresses) on every push and pull request.
+# Runs Purpie Android's unit tests (crypto vectors, signing, pinning, sync, addresses) on every push and pull request
+# (changes only under ios/ have their own workflow).
 name: Tests
 
 on:
   push:
+    paths-ignore: ["ios/**", ".github/workflows/ios.yml"]
   pull_request:
+    paths-ignore: ["ios/**", ".github/workflows/ios.yml"]
 
 permissions:
   contents: read

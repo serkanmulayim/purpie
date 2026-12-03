@@ -1,0 +1,148 @@
+import PurpieKit
+import QuickLook
+import SwiftUI
+import UserNotifications
+
+/// The app: one window showing [RootView], background refresh, and notification taps.
+@main
+struct PurpieApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate // notification taps
+    @State private var model: AppModel // app logic and state
+    @Environment(\.scenePhase) private var phase // on screen or not
+
+    /// Start the app (UI tests may ask for a clean start first).
+    init() {
+        TestHooks.resetIfAsked()
+        _model = State(initialValue: AppModel())
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .onAppear { delegate.model = model }
+                .onChange(of: phase, initial: true) { _, now in model.setForeground(now == .active) }
+        }
+        .backgroundTask(.appRefresh(Notifier.refreshTask)) { await Notifier.backgroundCheck() }
+    }
+}
+
+/// Opens the chat of a tapped notification; notifications are not shown while the app is on screen.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor weak var model: AppModel? // set when the window appears
+
+    /// Become the notification delegate.
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    /// A notification was tapped: open its chat.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let s = info["server"] as? String, let p = info["profile"] as? String, let c = info["conversation"] as? String else { return }
+        await MainActor.run { model?.openChat(s, p, c) }
+    }
+
+    /// While the app is open, the chat itself shows what arrived.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [] }
+}
+
+/// Root: picks the screen from state, and shows errors, the notice banner and short confirmations.
+struct RootView: View {
+    @Environment(AppModel.self) private var model // app state
+
+    var body: some View {
+        @Bindable var m = model
+        let c = model.palette.colors
+        ZStack(alignment: .top) {
+            c.background.ignoresSafeArea()
+            if !model.loaded {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                screen
+            }
+            if let text = model.notice {
+                if case .chat = model.screen {
+                    // Inside a chat the status lines show it instead.
+                    Color.clear.frame(width: 0, height: 0).task(id: text) { model.dismissNotice() }
+                } else {
+                    NoticeBanner(text: text) { model.dismissNotice() }
+                        .task(id: text) { // closes by itself; a new notice starts the time again
+                            try? await Task.sleep(for: .seconds(noticeShownSeconds))
+                            if model.notice == text { model.dismissNotice() }
+                        }
+                }
+            }
+            if let toast = model.toast {
+                Text(toast).font(.subheadline).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().fill(.regularMaterial)).frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.horizontal, 24).padding(.bottom, 90).transition(.opacity)
+            }
+        }
+        .environment(\.chat, c)
+        .tint(c.accent)
+        .preferredColorScheme(c.dark ? .dark : .light)
+        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.dismissError() } })) {
+            Button("OK") { model.dismissError() }
+        } message: { Text(model.error ?? "") }
+        .sheet(item: Binding(get: { model.shareURL.map(IdentifiedURL.init) }, set: { m.shareURL = $0?.url })) { item in
+            ShareSheet(url: item.url)
+        }
+        .quickLookPreview($m.previewURL)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { g in // swipe right from the left edge: back
+            if g.startLocation.x < 30, g.translation.width > 80, abs(g.translation.height) < 60 { model.back() }
+        })
+    }
+
+    /// The current screen.
+    @ViewBuilder private var screen: some View {
+        switch model.screen {
+        case .home: HomeScreen()
+        case let .addServer(repairId): AddServerScreen(repairId: repairId)
+        case let .conversations(s, p): ConversationsScreen(serverId: s, profile: p)
+        case let .chat(s, p, c): ChatScreen(serverId: s, profile: p, conversationId: c).id(c)
+        case .settings: SettingsScreen()
+        case let .serverSettings(s, _): ServerSettingsScreen(serverId: s).id(s)
+        }
+    }
+}
+
+/// How long a notice banner stays before closing by itself (seconds).
+let noticeShownSeconds = 4.0
+
+/// A URL that sheets can present.
+struct IdentifiedURL: Identifiable {
+    let url: URL // the file
+    var id: String { url.path }
+}
+
+/// The system share sheet for one file: Save to Files, AirDrop, other apps.
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL // the plain temporary copy
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// A passing notice from Hermes (e.g. it is restarting) at the top of the screen, with a close button.
+struct NoticeBanner: View {
+    let text: String // the notice
+    let onClose: () -> Void // close it
+
+    var body: some View {
+        HStack {
+            Text(text).font(.subheadline)
+            Spacer(minLength: 4)
+            Button(action: onClose) { Image(systemName: "xmark").padding(6) }.accessibilityLabel("Close")
+        }
+        .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 14).fill(.thickMaterial).shadow(radius: 6))
+        .padding(.horizontal, 12).padding(.top, 8)
+    }
+}

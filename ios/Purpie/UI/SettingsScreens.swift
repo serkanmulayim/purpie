@@ -1,0 +1,342 @@
+import PurpieKit
+import SwiftUI
+
+/// Screen with a back button, a title and scrollable content.
+struct Page<Content: View>: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+    let title: String // bar title
+    var onBack: (() -> Void)? // back action, if any
+    @ViewBuilder var content: () -> Content // the page
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(onBack: onBack) { Text(title).font(.headline).lineLimit(1) }
+            if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) { content() }.foregroundStyle(c.text).padding(.bottom, 32)
+                    .frame(maxWidth: 900).frame(maxWidth: .infinity) // readable lines on a wide iPad
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+/// A text field in the palette's colors, with a small label above it.
+struct Field: View {
+    @Environment(\.chat) private var c // colors
+    let label: String // what to enter
+    @Binding var text: String // the value
+    var secure = false // hide the typing (passphrase)
+    var keyboard: UIKeyboardType = .default // keyboard kind
+    var lines = 1 // more than 1: grows up to this many lines
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(c.secondary)
+            Group {
+                if secure { SecureField("", text: $text) }
+                else if lines > 1 { TextField("", text: $text, axis: .vertical).lineLimit(2...lines) }
+                else { TextField("", text: $text) }
+            }
+            .keyboardType(keyboard).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityIdentifier(label)
+            .padding(10).background(RoundedRectangle(cornerRadius: 10).strokeBorder(c.divider.opacity(2)))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+}
+
+/// Host (Tailscale name or IP) and port fields.
+struct AddressFields: View {
+    @Binding var host: String // host name or IP
+    @Binding var port: String // port number
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Field(label: "Host name or IP", text: $host, keyboard: .URL)
+            Field(label: "Port", text: Binding(get: { port }, set: { port = String($0.filter(\.isNumber).prefix(5)) }), keyboard: .numberPad)
+                .frame(width: 120)
+        }
+    }
+}
+
+/// Result line of "Test connection" / "Save".
+struct TestResult: View {
+    @Environment(AppModel.self) private var model // app state
+
+    var body: some View {
+        if let text = model.connectionTest {
+            Text(text).font(.subheadline).padding(.horizontal, 16).padding(.vertical, 8).accessibilityIdentifier("connectionTest")
+        }
+    }
+}
+
+/// Pair a Hermes: scan the QR from `hermes izmir pair` (or paste its text); the address is usually inside.
+struct AddServerScreen: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+    let repairId: String? // pairing an existing entry again
+    @State private var pairing = "" // QR content or pasted text
+    @State private var host = "" // optional address override
+    @State private var port = String(Address.defaultPort) // port of the override
+    @State private var name = "" // name in this app
+    @State private var passphrase = "" // only when the Hermes has a pairing passphrase
+    @State private var scanning = false // the QR scanner is open
+
+    var body: some View {
+        let repairing = model.servers.first { $0.id == repairId }
+        let parsed = Result { try IzmirCrypto.parsePairing(pairing) }
+        Page(title: repairing.map { "Pair \($0.name) again" } ?? "Add a Hermes",
+             onBack: model.servers.isEmpty ? nil : { model.back() }) {
+            SectionTitle(text: "1 · On the Hermes machine")
+            Note(text: "Install Izmir, enable it for each profile you want, then show a pairing QR. One QR pairs this device " +
+                 "with every Izmir profile of that Hermes.")
+            Text("hermes plugins install serkanmulayim/izmir\nhermes izmir setup\nhermes gateway restart\nhermes izmir pair")
+                .font(.footnote.monospaced()).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 4)
+            SectionTitle(text: "2 · Name in this app (optional)")
+            Field(label: "e.g. Home (default: the address)", text: $name)
+            SectionTitle(text: "3 · Passphrase (only if your Hermes has one)")
+            Field(label: "Pairing passphrase", text: $passphrase, secure: true)
+            SectionTitle(text: "4 · Scan the QR code")
+            Note(text: "Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: this " +
+                 "device pairs as soon as the scan succeeds.")
+            Button("Scan QR code") { scanning = true }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
+                .accessibilityIdentifier("scanQR")
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            SectionTitle(text: "5 · Or enter it by hand")
+            Note(text: "Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or " +
+                 "this device reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
+            Field(label: "Pairing text (izmir1.…)", text: Binding(get: { pairing },
+                                                                  set: { pairing = $0.trimmingCharacters(in: .whitespacesAndNewlines) }), lines: 4)
+            if !pairing.isEmpty {
+                switch parsed {
+                case let .success(p):
+                    Note(text: (p.address.isEmpty ? "✓ Code \(p.code). It has no address: enter it below."
+                                : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : ""))
+                case let .failure(e):
+                    Note(text: "✗ \((e as? LocalizedError)?.errorDescription ?? "\(e)")")
+                }
+            }
+            AddressFields(host: $host, port: $port)
+            HStack(spacing: 12) {
+                Button("Test connection") {
+                    let p = try? parsed.get()
+                    model.testConnection(host.isEmpty ? (p?.address ?? "") : host, port, pin: p?.tlsPin, salt: p?.salt, passphrase: passphrase)
+                }
+                .buttonStyle(OutlineButtonStyle()).accessibilityIdentifier("testConnection")
+                Button("Pair") { model.pair(pairing, host: host, port: port, name: name, repairId: repairId, passphrase: passphrase) }
+                    .buttonStyle(PrimaryButtonStyle()).disabled(model.busy || (try? parsed.get()) == nil)
+                    .accessibilityIdentifier("pair")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            TestResult()
+            Note(text: "A code works once and for 5 minutes. Messages, chat names and files are end-to-end encrypted between " +
+                 "this device and Izmir.")
+        }
+        .onAppear { if name.isEmpty { name = repairing?.name ?? "" } }
+        .fullScreenCover(isPresented: $scanning) {
+            QRScannerView { text in
+                scanning = false
+                scanned(text)
+            } onCancel: { scanning = false }
+        }
+    }
+
+    /// A QR was read: pair at once when everything is inside, otherwise say what is missing.
+    private func scanned(_ text: String) {
+        pairing = text
+        guard let p = try? IzmirCrypto.parsePairing(text) else {
+            model.showError("This QR is not an Izmir pairing code.")
+            return
+        }
+        if p.address.isEmpty {
+            model.showError("This code has no address: enter it in section 5.")
+        } else if p.salt != nil, passphrase.trimmingCharacters(in: .whitespaces).isEmpty {
+            model.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
+        } else {
+            model.pair(text, host: "", port: port, name: name, repairId: repairId, passphrase: passphrase)
+        }
+    }
+}
+
+/// Where Purpie releases are published.
+private let releasesURL = URL(string: "https://github.com/serkanmulayim/purpie/releases")!
+
+/// App settings: paired Hermes deployments, colors, chats on this device, notifications and About. New user-facing
+/// options belong here.
+struct SettingsScreen: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.chat) private var c // colors
+    @State private var kept: Int64 = 0 // bytes of downloaded files on this device
+
+    var body: some View {
+        let back: Screen = { if case let .settings(b) = model.screen { return b }; return .home }()
+        Page(title: "Settings", onBack: { model.go(back) }) {
+            SectionTitle(text: "Hermes")
+            if model.servers.isEmpty { Note(text: "No paired Hermes.") }
+            ForEach(model.servers) { s in
+                Button { model.go(.serverSettings(serverId: s.id, back: model.screen)) } label: {
+                    HStack(spacing: 12) {
+                        OnlineDot(online: s.online)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.name).foregroundStyle(c.text)
+                            Text("\(s.url.replacingOccurrences(of: "https://", with: "")) · " +
+                                 (s.profiles.isEmpty ? "no profiles" : s.profiles.map(\.name).joined(separator: ", ")))
+                                .font(.footnote).foregroundStyle(c.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(c.secondary)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button("Add a Hermes") { model.go(.addServer()) }.padding(.horizontal, 16).padding(.vertical, 6)
+            Separator().padding(.top, 8)
+
+            SectionTitle(text: "Chat colors")
+            ForEach(ChatPalette.allCases, id: \.self) { p in PaletteRow(palette: p, selected: model.palette == p) { model.setPalette(p) } }
+            Separator().padding(.top, 8)
+
+            SectionTitle(text: "Chats on this device")
+            Note(text: "Purpie keeps the newest messages of each chat on this device, still encrypted as received, so chats open " +
+                 "at once and can be read offline. Older messages load from Hermes while you scroll up.")
+            Note(text: "Messages kept per chat:")
+            HStack(spacing: 8) {
+                ForEach(Prefs.cacheLimits, id: \.self) { n in Chip(label: String(n), selected: model.cacheLimit == n) { model.setCacheLimit(n) } }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            Note(text: "Keep downloaded files:")
+            HStack(spacing: 8) {
+                ForEach(KeepFiles.allCases, id: \.self) { k in Chip(label: k.label, selected: model.keepFiles == k) { model.setKeepFiles(k) } }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            Note(text: "Files stay encrypted on this device, up to \(FileStore.maxBytes / (1024 * 1024)) MB in all (now " +
+                 "\(sizeText(kept))), and are downloaded again when needed. To keep a copy elsewhere, long-press a file: Share or save…")
+            Button("Clear cached chats and files") { model.clearCache() }.buttonStyle(OutlineButtonStyle()).disabled(model.busy)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            Note(text: "Deletes the chats and files stored on this device; they are fetched again from Hermes.")
+            TestResult()
+            Separator().padding(.top, 8)
+
+            SectionTitle(text: "Notifications")
+            NotifyRow(title: "Check in the background",
+                      note: "While Purpie is closed, iOS lets it check for news now and then (iOS decides when, usually " +
+                        "every 15 minutes or more). Replies and approvals then arrive as notifications.",
+                      on: model.notify.background) { var n = model.notify; n.background = $0; model.setNotify(n) }
+            NotifyRow(title: "New replies", note: "Notify when Hermes replies", on: model.notify.replies) {
+                var n = model.notify; n.replies = $0; model.setNotify(n)
+            }
+            NotifyRow(title: "Approvals and questions", note: "Notify when Hermes waits for your answer", on: model.notify.approvals) {
+                var n = model.notify; n.approvals = $0; model.setNotify(n)
+            }
+            Separator().padding(.top, 8)
+
+            SectionTitle(text: "About")
+            Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") " +
+                 "(build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
+                .padding(.horizontal, 16).padding(.vertical, 4)
+            Link("All releases", destination: releasesURL).padding(.horizontal, 16).padding(.vertical, 4)
+            Note(text: "Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
+            Note(text: "Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
+                 "This device's keys stay in the Secure Enclave: they sign every request and receive the encryption keys.")
+            Note(text: "Without background checks, Purpie syncs only while it is open.")
+        }
+        .task { kept = await model.keptFilesSize() }
+    }
+}
+
+/// One server: change how it is reached, see this device, or forget it.
+struct ServerSettingsScreen: View {
+    @Environment(AppModel.self) private var model // app state
+    let serverId: String // the server
+    @State private var host = "" // its host
+    @State private var port = "" // its port
+    @State private var confirmForget = false // the forget dialog is open
+
+    var body: some View {
+        if let server = model.servers.first(where: { $0.id == serverId }) {
+            let back: Screen = { if case let .serverSettings(_, b) = model.screen { return b }; return .home }()
+            Page(title: server.name, onBack: { model.go(back) }) {
+                SectionTitle(text: "Address")
+                AddressFields(host: $host, port: $port)
+                HStack(spacing: 12) {
+                    Button("Test connection") { model.testConnection(host, port, pin: model.pinOf(serverId)) }.buttonStyle(OutlineButtonStyle())
+                    Button("Save") { model.saveServerConnection(serverId, host: host, port: port) }.buttonStyle(PrimaryButtonStyle())
+                        .disabled(model.busy)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                TestResult()
+                Separator().padding(.top, 16)
+                SectionTitle(text: "This device")
+                Note(text: server.online ? "Online." : (server.problem ?? "Connecting…"))
+                Note(text: "Profiles: " + (server.profiles.isEmpty ? "none running Izmir" : server.profiles.map { "\($0.name) (\($0.id))" }
+                    .joined(separator: ", ")) + ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
+                Note(text: "To lock this device out from the Hermes side: `hermes izmir devices`, then `hermes izmir revoke <id>`.")
+                HStack(spacing: 12) {
+                    Button("Pair again") { model.go(.addServer(repairId: serverId)) }.buttonStyle(OutlineButtonStyle())
+                    Button("Forget this Hermes") { confirmForget = true }.buttonStyle(OutlineButtonStyle(danger: true))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .onAppear { (host, port) = Address.parts(server.url) }
+            .alert("Forget \(server.name)?", isPresented: $confirmForget) {
+                Button("Forget", role: .destructive) { model.forgetServer(serverId) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Removes it and all its profiles from this device, with unsent messages. Chats stay on the Hermes machine.")
+            }
+        }
+    }
+}
+
+/// One notification choice with a switch.
+struct NotifyRow: View {
+    @Environment(\.chat) private var c // colors
+    let title: String // the choice
+    let note: String // what it does
+    let on: Bool // current value
+    let change: (Bool) -> Void // new value
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { on }, set: change)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(note).font(.footnote).foregroundStyle(c.secondary)
+            }
+        }
+        .tint(c.accent).padding(.horizontal, 16).padding(.vertical, 8)
+    }
+}
+
+/// One color design: a mini preview (background, your bubble, Hermes's bubble) and its name.
+struct PaletteRow: View {
+    @Environment(\.chat) private var c // colors of the current palette
+    let palette: ChatPalette // the design shown
+    let selected: Bool // chosen now
+    let pick: () -> Void // choose it
+
+    var body: some View {
+        let p = palette.colors
+        Button(action: pick) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(c.accent).font(.title3)
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 8).fill(p.agent).frame(width: 56, height: 16).frame(maxWidth: .infinity, alignment: .leading)
+                    RoundedRectangle(cornerRadius: 8).fill(p.user).frame(width: 48, height: 16).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(6).frame(width: 96, height: 52).background(RoundedRectangle(cornerRadius: 12).fill(p.background))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(palette.label).foregroundStyle(c.text)
+                    Text(palette.note).font(.footnote).foregroundStyle(c.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("palette-\(palette.rawValue)")
+        .accessibilityValue(selected ? "selected" : "")
+    }
+}

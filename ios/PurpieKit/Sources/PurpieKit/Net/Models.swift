@@ -1,0 +1,139 @@
+import Foundation
+
+// Wire types of the Izmir protocol (izmir repo: docs/chapters/api.md). Message bodies and titles arrive sealed;
+// IzmirApi opens them before these types are read, so here they are plain.
+
+/// Protocols an Izmir serves.
+public struct ProtocolRange: Equatable, Sendable {
+    public var min = 0 // oldest protocol it still serves
+    public var max = 0 // newest protocol it speaks
+    public var deprecated: [Int] = [] // served, but apps should update
+
+    /// A range from its parts.
+    public init(min: Int = 0, max: Int = 0, deprecated: [Int] = []) {
+        self.min = min
+        self.max = max
+        self.deprecated = deprecated
+    }
+
+    /// From the health answer's "protocol" field.
+    init(json: JSON?) {
+        min = Int(json?["min"]?.int ?? 0)
+        max = Int(json?["max"]?.int ?? 0)
+        deprecated = json?["deprecated"]?.array?.compactMap { $0.int.map(Int.init) } ?? []
+    }
+}
+
+/// Whether this app and an Izmir can talk, from its /v1/health.
+public enum Compat: Sendable {
+    case ok // fine
+    case deprecated // works for now
+    case appOutdated // cannot talk: update the app
+    case serverOutdated // cannot talk: update Izmir
+
+    /// The warning to show, if any.
+    public var notice: String? {
+        switch self {
+        case .ok: return nil
+        case .deprecated: return "This Izmir will stop supporting this app soon. Update Purpie."
+        case .appOutdated: return "This app is too old for this Izmir. Update Purpie."
+        case .serverOutdated: return "This Izmir is too old for this app. Update Izmir on the Hermes machine: " +
+            "hermes plugins update izmir, then hermes gateway restart."
+        }
+    }
+
+    /// True when the app and Izmir cannot talk at all.
+    public var blocking: Bool { self == .appOutdated || self == .serverOutdated }
+
+    /// Compare this app's protocol with what an Izmir serves.
+    public static func of(_ range: ProtocolRange, app: Int = IzmirApi.protocolVersion) -> Compat {
+        if app > range.max { return .serverOutdated }
+        if app < range.min { return .appOutdated }
+        if range.deprecated.contains(app) { return .deprecated }
+        return .ok
+    }
+}
+
+/// A Hermes profile served by Izmir.
+public struct ProfileOut: Equatable, Sendable {
+    public let id: String // id in URLs ("default" for the main profile)
+    public let name: String // shown in the app
+    public let voice: Bool // the app may offer voice messages
+}
+
+/// One slash command.
+public struct Command: Equatable, Sendable {
+    public let name: String // without the slash
+    public let description: String // one line
+    public let args: String // argument hint
+}
+
+/// One conversation (title opened by IzmirApi).
+public struct ConversationOut: Sendable {
+    public let id: String // conversation id
+    public let title: String // first characters of the first message, or the name given
+    public let created: Double // epoch seconds
+    public let updated: Double // epoch seconds of the last activity
+
+    /// From an opened wire conversation.
+    init(json: JSON) {
+        id = json["id"]?.string ?? ""
+        title = json["title"]?.string ?? ""
+        created = json["created"]?.double ?? 0
+        updated = json["updated"]?.double ?? 0
+    }
+}
+
+/// A stored message (body opened by IzmirApi from the sealed "enc").
+public struct MessageOut: Sendable {
+    public let id: String // message id
+    public let conversationId: String // conversation
+    public let sender: String // "user" or "agent"
+    public let type: String // text | file | metrics | card
+    public let body: JSON // type-specific fields
+    public let status: String // sent | delivered | failed
+    public let created: Double // epoch seconds
+
+    /// A message from its parts.
+    public init(id: String, conversationId: String, sender: String, type: String, body: JSON, status: String,
+                created: Double) {
+        self.id = id
+        self.conversationId = conversationId
+        self.sender = sender
+        self.type = type
+        self.body = body
+        self.status = status
+        self.created = created
+    }
+
+    /// From an opened wire message.
+    public init(json: JSON) {
+        self.init(id: json["id"]?.string ?? "", conversationId: json["conversation_id"]?.string ?? "",
+                  sender: json["sender"]?.string ?? "", type: json["type"]?.string ?? "",
+                  body: json["body"] ?? .object([]), status: json["status"]?.string ?? "sent",
+                  created: json["created"]?.double ?? 0)
+    }
+}
+
+/// One sync event; [data] is a message, a status change or a conversation.
+public struct Event: Sendable {
+    public let seq: Int64 // event number
+    public let kind: String // message | status | conversation | conversation_deleted | notice
+    public let data: JSON // kind-specific
+
+    /// An event from its parts.
+    public init(seq: Int64, kind: String, data: JSON) {
+        self.seq = seq
+        self.kind = kind
+        self.data = data
+    }
+}
+
+/// GET /v1/sync, opened.
+public struct SyncOut: Sendable {
+    public let events: [Event] // new events, oldest first
+    public let cursor: Int64 // pass back as the next cursor
+    public let more: Bool // true = call again immediately
+    public let typing: [String] // conversations where Hermes is typing
+    public let boot: String // changes each time Izmir starts ("" from an older Izmir)
+}

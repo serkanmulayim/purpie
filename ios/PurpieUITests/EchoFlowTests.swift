@@ -1,0 +1,206 @@
+import XCTest
+
+/// The app's main flows against the echo gateway, one per test, each from a fresh start.
+final class EchoFlowTests: EchoTestCase {
+    /// Pairing by hand: the pairing text and the address typed in, then Home shows the profile; the connection test
+    /// reports the pinned Izmir.
+    func testPairByHand() {
+        launchFresh()
+        wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        snap("add-hermes")
+        pairByHand()
+        snap("home")
+        app.buttons["settings"].tap()
+        waitForText("127.0.0.1")
+        snap("settings")
+    }
+
+    /// Pairing by scanning: the scanner stands in for the camera and reads the code (which carries the address).
+    func testPairByScanningQR() {
+        launchFresh(["PURPIE_UITEST_QR": nextCode()])
+        wait(app.buttons["scanQR"], 15).tap()
+        waitForHome()
+        snap("home")
+    }
+
+    /// A message goes Sending → Delivered, Hermes types, the Markdown reply arrives, and its statistics open.
+    func testChatReplyAndStatistics() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        send("Merhaba from the test")
+        waitForText("Delivered")
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Merhaba from the test'")), atLeast: 2)
+        waitForText("characters") // the Markdown table of the echo
+        snap("reply")
+        wait(app.buttons["stats"]).tap()
+        wait(app.staticTexts["Response time"], 5)
+        let model = app.staticTexts["Model"]
+        for _ in 0..<4 where !model.isHittable { app.swipeUp() } // the last row may be below a half-height sheet
+        wait(model, 5)
+        snap("statistics")
+        app.buttons["Done"].tap()
+    }
+
+    /// An approval card arrives, a tap answers it, and Hermes gets the answer.
+    func testApprovalCard() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        send("approve")
+        wait(app.staticTexts["Approval needed"])
+        snap("card")
+        wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch, 5).tap()
+        waitForText("Approval answer")
+        snap("answered")
+    }
+
+    /// A multiple-choice question: a tap on an option is what Hermes receives.
+    func testChoiceCard() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        send("choose")
+        waitForText("Which colour?")
+        wait(app.buttons["Green"], 5).tap()
+        waitForText("Clarify answer")
+        snap("answered")
+    }
+
+    /// A file goes up encrypted and comes back down: it is sent, delivered, and opens in Quick Look after the app
+    /// downloads and decrypts it again.
+    func testFileRoundTrip() {
+        launchFresh(["PURPIE_UITEST_ATTACH": "purpie-test.txt"])
+        pairByHand()
+        openNewChat()
+        wait(app.buttons["attachCamera"], 5)
+        app.buttons["attachFile"].tap()
+        wait(app.buttons["File"], 5).tap()
+        waitForText("purpie-test.txt")
+        app.buttons["send"].tap()
+        waitForText("Delivered")
+        let file = wait(app.buttons["file-purpie-test.txt"])
+        waitForText("tap to open")
+        snap("sent")
+        file.tap()
+        waitForAnyText("Purpie test file", 20) // Quick Look shows the decrypted content
+        snap("opened")
+    }
+
+    /// Slash commands: typing "/" lists Hermes's commands; a picked one is completed in the box.
+    func testSlashCommands() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        let box = app.textFields["message"]
+        box.tap()
+        box.typeText("/")
+        let first = wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '/'")).firstMatch, 10, "commands are listed")
+        snap("commands")
+        first.tap()
+        XCTAssertTrue((box.value as? String ?? "").hasPrefix("/"), "the command is completed in the message box")
+    }
+
+    /// The message bar: the emoji panel puts an emoji in the box; the send button replaces the mic while there is
+    /// text; the grayed-out mic says why voice messages are off (the echo profile has none).
+    func testMessageBar() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        XCTAssertFalse(app.buttons["send"].exists, "an empty box shows the mic, not send")
+        app.buttons["emoji"].tap()
+        wait(app.otherElements["emojiPanel"].exists ? app.otherElements["emojiPanel"] : app.scrollViews["emojiPanel"], 5)
+        app.buttons["😀"].firstMatch.tap()
+        XCTAssertEqual(app.textFields["message"].value as? String, "😀")
+        wait(app.buttons["send"], 5, "text in the box shows send")
+        snap("emoji")
+        app.buttons["emoji"].tap() // back to the keyboard
+        app.textFields["message"].typeText(XCUIKeyboardKey.delete.rawValue)
+        wait(app.images["mic"].exists ? app.images["mic"] : app.otherElements["mic"], 5).tap()
+        waitForText("Voice messages are off")
+        snap("voice-off")
+    }
+
+    /// A chat can be renamed and deleted from the chat list (long-press).
+    func testRenameAndDeleteChat() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        let first = unique("first chat")
+        send(first)
+        waitForText("Delivered")
+        app.buttons["back"].tap()
+        wait(chatRow(first)).press(forDuration: 1.2)
+        wait(app.buttons["Rename"], 5).tap()
+        let name = wait(app.alerts.textFields.firstMatch, 5)
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: first.count + 2))
+        let renamed = unique("Renamed")
+        name.typeText(renamed)
+        app.alerts.buttons["Save"].tap()
+        let row = wait(chatRow(renamed), 20, "the new name is shown")
+        snap("renamed")
+        row.press(forDuration: 1.2)
+        wait(app.buttons["Delete"], 5).tap()
+        wait(app.alerts.buttons["Delete"], 5).tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: chatRow(renamed))
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed, "the chat is deleted")
+        snap("deleted")
+    }
+
+    /// Chats are kept on the device: after a restart the chat is there at once.
+    func testChatsSurviveRestart() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        let text = unique("kept on the device")
+        send(text)
+        waitForText("Delivered")
+        relaunch()
+        waitForHome()
+        app.buttons["profile-default"].tap()
+        wait(chatRow(text)).tap()
+        waitForText(text)
+        snap("after-restart")
+    }
+
+    /// Settings: the light palette applies at once and stays after a restart.
+    func testLightPaletteIsKept() {
+        launchFresh()
+        pairByHand()
+        app.buttons["settings"].tap()
+        wait(app.buttons["palette-LIGHT"]).tap()
+        XCTAssertEqual(app.buttons["palette-LIGHT"].value as? String, "selected")
+        snap("light")
+        relaunch()
+        waitForHome()
+        app.buttons["settings"].tap()
+        XCTAssertEqual(wait(app.buttons["palette-LIGHT"]).value as? String, "selected", "the choice is kept")
+        snap("light-after-restart")
+    }
+
+    /// Hermes restarts: the chat says it is not reachable while it is down, then "Back online" (a new boot id).
+    func testRestartShowsStatusLines() {
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        send(unique("before the restart"))
+        waitForText("Delivered")
+        restartGateway(downSeconds: 8)
+        waitForText("Back online", 60)
+        snap("back-online")
+        send(unique("after the restart"))
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'after the restart'")), atLeast: 2, 30)
+    }
+
+    /// Forgetting the Hermes removes it and its chats; the app is back at Add a Hermes.
+    func testForgetHermes() {
+        launchFresh()
+        pairByHand()
+        app.buttons["settings"].tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        wait(app.buttons["Forget this Hermes"]).tap()
+        wait(app.alerts.buttons["Forget"], 5).tap()
+        wait(app.textFields["Pairing text (izmir1.…)"], 10, "back at Add a Hermes")
+        snap("forgotten")
+    }
+}

@@ -7,6 +7,7 @@
 - [3. What to try](#3-what-to-try)
 - [4. Troubleshooting](#4-troubleshooting)
 - [5. Automated tests](#5-automated-tests)
+- [6. iPhone and iPad](#6-iphone-and-ipad)
 
 Izmir must be set up on the Hermes machine first ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md)).
 
@@ -71,5 +72,45 @@ The same tests run on GitHub for every push (the badge in the README).
 They cover the crypto against Izmir's shared test vectors (`app/src/test/resources/izmir-vectors.json`), signed
 requests and responses, certificate pinning, addresses, sync and statistics. After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
+
+## 6. iPhone and iPad
+
+Generate the Xcode project once (and after changing `ios/project.yml`): `cd ios && xcodegen`.
+
+| Where | Do | Address, Port in Purpie |
+|---|---|---|
+| Simulator | Run the `Purpie` scheme on an iPhone or iPad simulator; paste the pairing text (no camera) | `127.0.0.1`, `8790` for Hermes on this computer |
+| iPhone or iPad | Put `DEVELOPMENT_TEAM = <your team id>` in `ios/Config/Local.xcconfig` (git-ignored), run `xcodegen`, connect the device, press **Run**, then on the device turn on **Settings → Privacy & Security → Developer Mode** | the Hermes machine's address |
+
+With a free Apple account, the app on the device stops opening after 7 days: press **Run** again.
+
+Automated tests:
+
+| Tests | Command | Needs |
+|---|---|---|
+| Crypto, protocol, cache, voice | `cd ios/PurpieKit && swift test` | nothing else |
+| The whole app against a real Izmir | `ios/scripts/e2e.sh` | Xcode, XcodeGen |
+
+`e2e.sh` finds `../izmir` and `../hermes-agent` (or downloads them, Hermes at Izmir's pinned commit), starts Izmir's
+echo gateway (the real Izmir, with an echo instead of a model), makes one pairing code per test and runs the UI tests on
+a fresh simulator install (`DEVICE="iPhone 17"` for another one; `SHOTS=<folder>` keeps screenshots; `ONLY=<test>` runs one test). Each test starts
+the app from nothing, so tests do not depend on each other:
+
+| Test | Checks |
+|---|---|
+| Pair by hand, pair by scanning | pairing text or QR → Home with the profile |
+| Chat reply and statistics | Sending → Delivered, typing, Markdown reply, statistics sheet |
+| Approval card, choice card | a tap answers Hermes |
+| File round trip | upload encrypted, download and decrypt, open in Quick Look |
+| Slash commands | `/` lists the commands; a tap completes one |
+| Message bar | emoji panel, send replaces the mic, the grayed-out mic explains why |
+| Restart | Izmir restarted by the test: "✓ Back online" in the chat, then chatting goes on |
+| Rename and delete a chat | long-press menu on the chat list |
+| Chats survive a restart, light palette is kept | storage on the device |
+| Forget the Hermes | back at Add a Hermes |
+
+The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file
+(`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
+both kinds of tests for every change under `ios/` (`.github/workflows/ios.yml`) and keeps the screenshots.
 
 [← Docs index](../index.md)
