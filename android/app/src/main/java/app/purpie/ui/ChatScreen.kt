@@ -504,6 +504,9 @@ private fun Composer(field: androidx.compose.ui.text.input.TextFieldValue, attac
                             value = field, onValueChange = onInput,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            // The on-screen keyboard starts a message and every sentence with a capital letter.
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
                             modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = 12.dp, end = 4.dp)
                                 .heightIn(min = 24.dp, max = 160.dp),
                             decorationBox = { inner ->
