@@ -178,6 +178,35 @@ struct IzmirApiTests {
         #expect(opened.first { $0.kind == "message" }?.data["body"]?["text"]?.string == "Merhaba")
     }
 
+    /// After a rotation Izmir locks stored items again with the new KEK and stops handing out the old one: the
+    /// device opens what is delivered now with the new KEK and still opens its own cache with the old one it kept.
+    @Test func oldKekRetiredOnTheServerStaysForTheCache() async throws {
+        let server = FakeIzmir()
+        let device = SoftwareDeviceKeys()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: device)
+        let api = IzmirApi(base, keyring: paired.keyring, http: server)
+        let cached = try await api.syncRaw(profile: "default", cursor: 0, wait: 0)["events"]!.array! // sealed with k1
+        #expect(cached.allSatisfy { ($0["data"]?["enc"] ?? $0["data"]?["title"])?.s("kek") == "k1" })
+
+        server.keks = [("k2", IzmirCrypto.newKey())] // rotation: stored items locked again with k2, k1 deleted
+        let out = try await api.sync(profile: "default", cursor: 0, wait: 0)
+        #expect(server.seen.last?.url?.path == "/v1/keys")
+        #expect(paired.keyring.current == "k2")
+        #expect(out.events.first { $0.kind == "message" }?.data["body"]?["text"]?.string == "Merhaba")
+        #expect(out.events.first { $0.kind == "conversation" }?.data["title"]?.string == "Home")
+
+        // The cache from before the rotation still opens, also after the keyring was saved and loaded.
+        let loaded = try #require(Keyring.fromJSON(paired.keyring.toJSON(), keysFor: { _ in device }))
+        for ring in [paired.keyring, loaded] {
+            #expect(ring.kek("k1") != nil)
+            let opened = try await IzmirApi(base, keyring: ring, http: server).openStored(
+                conversations: cached.filter { $0.s("kind") == "conversation" }.map { $0["data"]! },
+                messages: cached.filter { $0.s("kind") == "message" }.map { $0["data"]! })
+            #expect(opened.first { $0.kind == "message" }?.data["body"]?["text"]?.string == "Merhaba")
+            #expect(opened.first { $0.kind == "conversation" }?.data["title"]?.string == "Home")
+        }
+    }
+
     /// An answer without Izmir's signature is refused; a device clock far off is corrected once.
     @Test func answersMustBeSignedAndClockIsCorrected() async throws {
         let server = FakeIzmir()

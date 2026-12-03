@@ -1,6 +1,7 @@
 package app.purpie.net
 
 import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.Keyring
 import app.purpie.crypto.SoftwareDeviceKeys
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -18,6 +19,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -223,6 +225,38 @@ class IzmirApiTest {
         val opened = api.openStored(conversations, messages)
         assertEquals("Home", opened.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
         assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+    }
+
+    /**
+     * After a rotation Izmir locks stored items again with the new KEK and stops handing out the old one: the
+     * phone opens what is delivered now with the new KEK and still opens its own cache with the old one it kept.
+     */
+    @Test
+    fun oldKekRetiredOnTheServerStaysForTheCache() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val paired = IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys())
+        val api = IzmirApi(base(), paired.keyring)
+        val cached = api.syncRaw("default", 0, 0)["events"]!!.jsonArray.map { it.jsonObject } // sealed with k1
+        assertTrue(cached.toString().contains("\"kek\":\"k1\""))
+
+        keks.clear() // rotation: every stored item is locked again with k2 and k1 is deleted on the server
+        keks["k2"] = IzmirCrypto.newKey()
+        val out = api.sync("default", 0, 0)
+        assertEquals("/v1/keys", seen.last().url.encodedPath)
+        assertEquals("k2", paired.keyring.current)
+        assertEquals("Merhaba", out.events.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("Home", out.events.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
+
+        // The cache from before the rotation still opens, also after the keyring was saved and loaded.
+        val device = paired.keyring.device
+        for (ring in listOf(paired.keyring, Keyring.fromJson(paired.keyring.toJson()) { _, _, _ -> device }!!)) {
+            assertNotNull(ring.kek("k1"))
+            val opened = IzmirApi(base(), ring).openStored(
+                cached.filter { it["kind"]!!.jsonPrimitive.content == "conversation" }.map { it["data"]!!.jsonObject },
+                cached.filter { it["kind"]!!.jsonPrimitive.content == "message" }.map { it["data"]!!.jsonObject })
+            assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        }
     }
 
     /** An answer without Izmir's signature is refused; a phone clock far off is corrected once. */
