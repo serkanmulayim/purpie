@@ -19,7 +19,7 @@ android {
         targetSdk = 37
         // Set by the release workflow (PURPIE_VERSION_CODE, PURPIE_VERSION_NAME); local builds keep these.
         versionCode = System.getenv("PURPIE_VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = System.getenv("PURPIE_VERSION_NAME") ?: "0.1.0"
+        versionName = System.getenv("PURPIE_VERSION_NAME") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

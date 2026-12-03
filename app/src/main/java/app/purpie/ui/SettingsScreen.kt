@@ -181,6 +181,9 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
     }
 }
 
+/** Where Purpie releases are published (newest first). */
+private const val RELEASES_URL = "https://github.com/serkanmulayim/purpie/releases"
+
 /** App settings: paired Hermes deployments and About. New user-facing options belong here. */
 @Composable
 fun SettingsScreen(state: UiState, vm: AppViewModel) {
@@ -250,8 +253,14 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             vm.setNotify(state.notify.copy(approvals = it)) }
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("About")
-        Text("Purpie ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})" +
+            if (BuildConfig.DEBUG) " · debug build" else "",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        TextButton(onClick = {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(RELEASES_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("All releases") }
         Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
         Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
             "This phone's keys stay in the Android Keystore hardware: they sign every request and receive the encryption keys.")
