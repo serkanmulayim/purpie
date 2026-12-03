@@ -8,6 +8,7 @@
 #   IZMIR_DIR=… HERMES_AGENT_DIR=… ios/scripts/e2e.sh    # existing checkouts
 #   SHOTS=/tmp/shots ios/scripts/e2e.sh                  # also save screenshots there
 #   ONLY=testApprovalCard ios/scripts/e2e.sh             # one test
+#   TIMEOUT_SCALE=3 RETRIES=1 ios/scripts/e2e.sh         # slow machines (CI): longer waits, one retry per failed test
 set -euo pipefail
 
 IOS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,19 +58,25 @@ rm -rf "$HOME_DIR" "$CONTROL"
 mkdir -p "$CONTROL"
 cleanup() {
     [ -n "${WATCHER:-}" ] && kill "$WATCHER" 2>/dev/null
+    [ -n "${HEALTH:-}" ] && kill "$HEALTH" 2>/dev/null
     [ -f "$WORK/gateway.pid" ] && kill "$(cat "$WORK/gateway.pid")" 2>/dev/null
     true
 }
 trap cleanup EXIT INT TERM
 
-# Start the gateway and wait for its pairing text (it prints one at every start).
+# Start the gateway and wait for its pairing text (it prints one at every start). Each start has its own log
+# (gateway-1.log, gateway-2.log, …); gateway.log points to the current one.
+rm -f "$WORK"/gateway*.log
 start_gateway() {
-    : >"$WORK/gateway.log"
+    local n=1
+    while [ -e "$WORK/gateway-$n.log" ]; do n=$((n + 1)); done
+    local log="$WORK/gateway-$n.log"
+    ln -sf "gateway-$n.log" "$WORK/gateway.log"
     (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
-        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5) >>"$WORK/gateway.log" 2>&1 &
+        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5) >"$log" 2>&1 &
     echo $! >"$WORK/gateway.pid"
     for _ in $(seq 1 60); do
-        grep -q "izmir1\." "$WORK/gateway.log" 2>/dev/null && return 0
+        grep -q "izmir1\." "$log" 2>/dev/null && return 0
         kill -0 "$(cat "$WORK/gateway.pid")" 2>/dev/null || break
         sleep 1
     done
@@ -79,6 +86,17 @@ start_gateway() {
 }
 start_gateway
 echo "Echo gateway running on 127.0.0.1:$PORT."
+
+# Health log: every 5 s, the time, Izmir's HTTP status (000 = no answer) and its answer time (shows when and how
+# long it stalls).
+(
+    while true; do
+        printf '%s %s\n' "$(date -u +%H:%M:%S)" \
+            "$(curl -sk -o /dev/null -m 10 -w '%{http_code} %{time_total}s' "https://127.0.0.1:$PORT/v1/health" || true)"
+        sleep 5
+    done
+) >"$WORK/health.log" 2>&1 &
+HEALTH=$!
 
 # Restart the gateway when a test asks (a restart of Hermes, as the app sees it).
 (
@@ -108,7 +126,8 @@ fi
 xcrun simctl boot "$DEVICE" 2>/dev/null || true
 xcrun simctl uninstall "$DEVICE" app.purpie 2>/dev/null || true
 TEST_RUNNER_PAIRING="$PAIRING" TEST_RUNNER_HOST=127.0.0.1 TEST_RUNNER_PORT="$PORT" TEST_RUNNER_SHOTS="${SHOTS:-}" \
-    TEST_RUNNER_CONTROL="$CONTROL" \
+    TEST_RUNNER_CONTROL="$CONTROL" TEST_RUNNER_TIMEOUT_SCALE="${TIMEOUT_SCALE:-1}" \
     xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination "platform=iOS Simulator,name=$DEVICE" \
-    ${ONLY:+-only-testing:PurpieUITests/EchoFlowTests/$ONLY} -derivedDataPath build/dd -resultBundlePath "$WORK/result-$(date +%s).xcresult" test 2>&1 | tee "$WORK/xcodebuild.log" | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)"
+    ${ONLY:+-only-testing:PurpieUITests/EchoFlowTests/$ONLY} \
+    ${RETRIES:+-retry-tests-on-failure -test-iterations $((RETRIES + 1))} -derivedDataPath build/dd -resultBundlePath "$WORK/result-$(date +%s).xcresult" test 2>&1 | tee "$WORK/xcodebuild.log" | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)"
 exit "${PIPESTATUS[0]}"

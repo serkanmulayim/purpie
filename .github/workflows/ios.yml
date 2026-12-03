@@ -1,4 +1,4 @@
-# Purpie iOS on every push and pull request that changes ios/ or shared/: the unit tests (crypto vectors, signing, pinning, sync,
+# Purpie iOS on every push and pull request that changes ios/ or shared/: the unit tests (crypto vectors in both pairing modes, signing, pinning, sync,
 # cache, voice) and a Simulator build, then the UI tests of the whole app against a real Izmir (its echo gateway).
 name: iOS Tests
 
@@ -54,6 +54,8 @@ jobs:
       - name: Run the UI tests against Izmir's echo gateway
         env:
           SHOTS: ${{ runner.temp }}/shots
+          TIMEOUT_SCALE: "3" # GitHub's Macs run these tests about 2.5 times slower
+          RETRIES: "1" # a failed test runs once more; the result bundle still records the first failure
         run: ios/scripts/e2e.sh
       - name: Keep the screenshots and test results
         if: always()

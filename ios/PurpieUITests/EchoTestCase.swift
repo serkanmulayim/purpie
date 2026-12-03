@@ -76,10 +76,13 @@ class EchoTestCase: XCTestCase {
 
     // MARK: - Waiting (explicit conditions, no fixed sleeps)
 
+    /// Waits are this many times longer (TIMEOUT_SCALE from e2e.sh; slower CI machines use 3).
+    var scale: Double { Double(env["TIMEOUT_SCALE"] ?? "") ?? 1 }
+
     /// Wait until [element] exists.
     @discardableResult
     func wait(_ element: XCUIElement, _ timeout: TimeInterval = 20, _ message: String = "") -> XCUIElement {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), message.isEmpty ? "\(element) did not appear" : message)
+        XCTAssertTrue(element.waitForExistence(timeout: timeout * scale), message.isEmpty ? "\(element) did not appear" : message)
         return element
     }
 
@@ -108,7 +111,7 @@ class EchoTestCase: XCTestCase {
     /// Wait until [query] matches at least [count] elements.
     func waitForCount(_ query: XCUIElementQuery, atLeast count: Int, _ timeout: TimeInterval = 20) {
         let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count >= %d", count), object: query)
-        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: timeout), .completed, "fewer than \(count) matches")
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: timeout * scale), .completed, "fewer than \(count) matches")
     }
 
     /// Restart the echo gateway, down for [seconds] (e2e.sh does it); returns when it serves again.
