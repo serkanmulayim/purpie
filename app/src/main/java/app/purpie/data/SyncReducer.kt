@@ -13,6 +13,14 @@ data class ConversationUi(
     val updated: Double, // epoch seconds of the last activity
 )
 
+/** The chat's last message from you, when Hermes has not finished a turn for it: no statistics name it (every
+ *  finished turn sends them). Slash commands are left out (they finish without statistics); null otherwise. */
+fun unansweredTurn(items: List<ChatItem>): ChatItem? {
+    val mine = items.lastOrNull { it.fromUser } ?: return null
+    if (mine.delivery == Delivery.FAILED || mine.delivery == Delivery.SENDING || mine.text.trimStart().startsWith("/")) return null
+    return mine.takeIf { items.none { it.metrics?.replyTo == mine.id } }
+}
+
 /** Message types that count as unread (statistics do not). */
 val UNREAD_TYPES = setOf("text", "file", "card")
 

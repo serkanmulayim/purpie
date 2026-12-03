@@ -93,6 +93,7 @@ data class SyncOut(
     val cursor: Long, // pass back as the next cursor
     val more: Boolean = false, // true = call again immediately
     val typing: List<String> = emptyList(), // conversations where Hermes is typing
+    val boot: String = "", // changes each time Izmir starts ("" from an older Izmir)
 )
 
 /** POST /v1/cards/{id}/answer request. */

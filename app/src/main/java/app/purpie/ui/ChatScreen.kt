@@ -1,5 +1,15 @@
 package app.purpie.ui
 
+import app.purpie.ProfileUi
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -134,15 +144,25 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
     val newestFromHermes = state.chats[key]?.newest(conversationId) ?: 0.0
     LaunchedEffect(newestFromHermes) { vm.markRead(serverId, profile, conversationId) }
     val listState = rememberLazyListState()
-    var input by remember { mutableStateOf("") }
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) } // message box
+    val input = field.text
     // System file picker; the typed text goes along as the file's caption.
     val context = LocalContext.current
     var attached by remember { mutableStateOf<Picked?>(null) } // file waiting in the message box until Send
     val recorder = remember { VoiceRecorder(context) } // records voice messages while the mic button is held
     var recordingSeconds by remember { mutableStateOf<Int?>(null) } // seconds recorded, null when not recording
+    var recordingLocked by remember { mutableStateOf(false) } // slid up: recording goes on without holding
+    var emojiOpen by remember { mutableStateOf(false) } // emoji panel shown under the message box
+    androidx.activity.compose.BackHandler(enabled = emojiOpen) { emojiOpen = false } // Back closes the panel first
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         android.widget.Toast.makeText(context, if (granted) "Hold the mic button to record." else
             "Voice messages need the microphone permission.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    // Camera: the photo is written to a private file shared with the camera app, then attached like a picked file.
+    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = photoUri
+        if (taken && uri != null) attached = describePicked(context, uri)
     }
     LaunchedEffect(recordingSeconds != null) { // tick the recording time
         while (recordingSeconds != null) {
@@ -234,10 +254,29 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
             }
             selectFor?.let { item -> SelectTextDialog(item.text) { selectFor = null } }
             statsFor?.let { item -> metricsOf[item.id]?.let { StatsSheet(item, it) { statsFor = null } } }
-            SlashSuggestions(input, prof?.commands.orEmpty().map { it.name to it.description }) { input = "/$it " }
-            Composer(input, attached, onInput = { input = it }, onAttach = { picker.launch(arrayOf("*/*")) },
+            StatusLines(prof, all, "$serverId/$profile/$conversationId" in state.unanswered)
+            SlashSuggestions(input, prof?.commands.orEmpty().map { it.name to it.description }) {
+                field = androidx.compose.ui.text.input.TextFieldValue("/$it ", androidx.compose.ui.text.TextRange(it.length + 2))
+            }
+            Composer(field, attached, onInput = { field = it; emojiOpen = false },
+                onAttach = { picker.launch(arrayOf("*/*")) },
+                onCamera = {
+                    val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+                    dir.listFiles()?.forEach { it.delete() } // only the newest photo is kept until it is sent
+                    val file = java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
+                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    photoUri = uri
+                    camera.launch(uri)
+                },
                 onRemoveAttachment = { attached = null },
-                voice = prof?.voice == true, recordingSeconds = recordingSeconds,
+                emojiOpen = emojiOpen, onToggleEmoji = { emojiOpen = !emojiOpen },
+                onEmoji = { emoji ->
+                    val f = field
+                    val text = f.text.substring(0, f.selection.start) + emoji + f.text.substring(f.selection.end)
+                    val at = f.selection.start + emoji.length
+                    field = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(at))
+                },
+                voice = prof?.voice == true, recordingSeconds = recordingSeconds, recordingLocked = recordingLocked,
                 onVoiceUnavailable = {
                     android.widget.Toast.makeText(context, "Voice messages are off for this profile. Turn them on " +
                         "in Hermes (hermes izmir voice on).", android.widget.Toast.LENGTH_LONG).show()
@@ -249,6 +288,7 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                         false
                     } else if (recorder.start()) {
                         recordingSeconds = 0
+                        recordingLocked = false
                         true
                     } else {
                         android.widget.Toast.makeText(context, "The microphone could not be opened.",
@@ -256,21 +296,68 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                         false
                     }
                 },
-                onRecordEnd = {
+                onRecordLock = { recordingLocked = true },
+                onRecordSend = {
                     recordingSeconds = null
+                    recordingLocked = false
                     val bytes = recorder.finish()
                     if (bytes != null) vm.sendVoice(serverId, profile, conversationId, bytes)
-                    else android.widget.Toast.makeText(context, "Hold the button to record.",
+                    else android.widget.Toast.makeText(context, "Hold to record, release to send.",
                         android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onRecordCancel = {
+                    recordingSeconds = null
+                    recordingLocked = false
+                    recorder.cancel()
                 },
                 onSend = {
                     val file = attached
                     if (file != null) vm.sendFile(serverId, profile, conversationId, file.uri, input)
                     else vm.send(serverId, profile, conversationId, input)
-                    input = ""
+                    field = androidx.compose.ui.text.input.TextFieldValue("")
                     attached = null
                 })
         }
+    }
+}
+
+/** How long "Back online" stays after Hermes answers again (milliseconds). */
+private const val BACK_ONLINE_MS = 5_000L
+
+/**
+ * Thin status lines above the message box (not messages, never stored): whether Hermes answers, is restarting or is
+ * back online, and whether this chat's last message failed to send or was cut off by a restart.
+ */
+@Composable
+private fun StatusLines(prof: ProfileUi?, items: List<ChatItem>, unanswered: Boolean) {
+    val backAt = prof?.backOnlineAt ?: 0L
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(backAt) { // let "Back online" go after its moment
+        now = System.currentTimeMillis()
+        val left = backAt + BACK_ONLINE_MS - now
+        if (left > 0) { kotlinx.coroutines.delay(left); now = System.currentTimeMillis() }
+    }
+    val error = MaterialTheme.colorScheme.error
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val ok = androidx.compose.ui.graphics.Color(0xFF2E9E5B)
+    val status: Pair<String, androidx.compose.ui.graphics.Color>? = when {
+        prof == null -> null
+        prof.restarting -> "↻ Hermes is restarting…" to quiet
+        !prof.online && prof.problem != null -> "● Hermes is not reachable" to error
+        now - backAt < BACK_ONLINE_MS -> "✓ Back online" to ok
+        else -> null
+    }
+    val last = items.lastOrNull { it.type != "metrics" }
+    val chatLine: String? = when {
+        last?.fromUser == true && last.delivery == Delivery.FAILED -> "Could not send your last message. Tap it to retry."
+        unanswered && app.purpie.data.unansweredTurn(items) != null ->
+            "Your last message wasn't answered (Hermes restarted). Send it again or ask to continue."
+        else -> null
+    }
+    listOfNotNull(status, chatLine?.let { it to quiet }).forEach { (text, color) ->
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp))
     }
 }
 
@@ -344,88 +431,161 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
     }
 }
 
-/** Message box: the text on top, a row of buttons below (attach left, send right). */
+/**
+ * Message bar, WhatsApp-style: the message box (emoji button, text, then attach 📎 and camera 📷 at its right end)
+ * and one round button on the right: send when there is something to send, otherwise the mic. Hold the mic to
+ * record and release to send; slide left to cancel; slide up to lock (then 🗑 deletes, ↑ sends).
+ */
 @Composable
-private fun Composer(input: String, attached: Picked?, onInput: (String) -> Unit, onAttach: () -> Unit,
-                     onRemoveAttachment: () -> Unit, onSend: () -> Unit, voice: Boolean = false,
-                     recordingSeconds: Int? = null, onRecordStart: () -> Boolean = { false },
-                     onRecordEnd: () -> Unit = {}, onVoiceUnavailable: () -> Unit = {}) {
+private fun Composer(field: androidx.compose.ui.text.input.TextFieldValue, attached: Picked?,
+                     onInput: (androidx.compose.ui.text.input.TextFieldValue) -> Unit, onAttach: () -> Unit,
+                     onCamera: () -> Unit, onRemoveAttachment: () -> Unit, onSend: () -> Unit,
+                     emojiOpen: Boolean, onToggleEmoji: () -> Unit, onEmoji: (String) -> Unit,
+                     voice: Boolean, recordingSeconds: Int?, recordingLocked: Boolean,
+                     onRecordStart: () -> Boolean, onRecordLock: () -> Unit, onRecordSend: () -> Unit,
+                     onRecordCancel: () -> Unit, onVoiceUnavailable: () -> Unit) {
     val chat = LocalChatColors.current
-    val canSend = input.isNotBlank() || attached != null
-    Surface(shape = RoundedCornerShape(24.dp), color = chat.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, chat.divider),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
-            if (attached != null) {
-                Surface(shape = RoundedCornerShape(12.dp), color = chat.accentContainer, contentColor = chat.onAccentContainer,
-                    modifier = Modifier.padding(end = 8.dp, bottom = 8.dp)) {
-                    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.InsertDriveFile, null, modifier = Modifier.size(18.dp))
-                        Column(Modifier.padding(start = 8.dp).widthIn(max = 220.dp)) {
-                            Text(attached.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            if (attached.size >= 0) Text(sizeText(attached.size), style = MaterialTheme.typography.labelSmall)
+    val canSend = field.text.isNotBlank() || attached != null
+    val recording = recordingSeconds != null
+    var slide by remember { mutableStateOf(0f) } // how far the finger slid left (px) while holding the mic
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val time = recordingSeconds?.let { "${it / 60}:%02d".format(it % 60) } ?: ""
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        if (attached != null && !recording) {
+            Surface(shape = RoundedCornerShape(12.dp), color = chat.accentContainer, contentColor = chat.onAccentContainer,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
+                Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.InsertDriveFile, null, modifier = Modifier.size(18.dp))
+                    Column(Modifier.padding(start = 8.dp).widthIn(max = 220.dp)) {
+                        Text(attached.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (attached.size >= 0) Text(sizeText(attached.size), style = MaterialTheme.typography.labelSmall)
+                    }
+                    IconButton(onClick = onRemoveAttachment, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.Close, "Remove attachment", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            if (recording && recordingLocked) IconButton(onClick = onRecordCancel, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Delete, "Delete recording", tint = MaterialTheme.colorScheme.error)
+            }
+            // The middle: the message box, or the recording line.
+            Surface(shape = RoundedCornerShape(24.dp), color = chat.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, chat.divider),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                if (recording) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("● $time", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.weight(1f))
+                        if (!recordingLocked) {
+                            Text("‹ Slide to cancel", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(slide.toInt().coerceAtMost(0), 0) })
+                            Spacer(Modifier.size(12.dp))
+                            Icon(Icons.Filled.Lock, "Slide up to lock", modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text("Recording", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = onRemoveAttachment, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Close, "Remove attachment", modifier = Modifier.size(16.dp))
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        IconButton(onClick = {
+                            if (!emojiOpen) keyboard?.hide()
+                            onToggleEmoji()
+                        }, modifier = Modifier.size(44.dp)) {
+                            Icon(if (emojiOpen) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions,
+                                if (emojiOpen) "Keyboard" else "Emoji")
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = field, onValueChange = onInput,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = 12.dp, end = 4.dp)
+                                .heightIn(min = 24.dp, max = 160.dp),
+                            decorationBox = { inner ->
+                                if (field.text.isEmpty()) Text(if (attached != null) "Add a message (optional)" else "Message",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                inner()
+                            })
+                        // As in WhatsApp: attach and camera at the box's right end; the camera hides while typing.
+                        IconButton(onClick = onAttach, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.AttachFile, "Attach a file") }
+                        if (field.text.isEmpty()) IconButton(onClick = onCamera, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Filled.PhotoCamera, "Take a photo")
                         }
                     }
                 }
             }
-            androidx.compose.foundation.text.BasicTextField(
-                value = input, onValueChange = onInput,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth().padding(end = 8.dp).heightIn(min = 24.dp, max = 180.dp),
-                decorationBox = { field ->
-                    if (input.isEmpty()) Text(when {
-                        recordingSeconds != null -> "● Recording ${recordingSeconds / 60}:%02d · release to send"
-                            .format(recordingSeconds % 60)
-                        attached != null -> "Add a message (optional)"
-                        else -> "Message or /command"
-                    },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    field()
-                })
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onAttach, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.Add, "Attach a file")
+            Spacer(Modifier.size(6.dp))
+            // The round button on the right.
+            if (canSend && !recording) {
+                FilledIconButton(onClick = onSend, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, "Send", modifier = Modifier.size(22.dp))
                 }
-                Spacer(Modifier.weight(1f))
-                // Voice: hold to record, release to send (too short: dropped). Grayed out when this profile has no
-                // voice messages (Izmir's voice switch off, or Hermes's speech-to-text not set up); a tap says why.
-                val recording = recordingSeconds != null
+            } else if (recording && recordingLocked) {
+                FilledIconButton(onClick = onRecordSend, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, "Send voice message", modifier = Modifier.size(22.dp))
+                }
+            } else {
+                val density = androidx.compose.ui.platform.LocalDensity.current
                 Surface(shape = androidx.compose.foundation.shape.CircleShape,
                     color = when {
                         recording -> MaterialTheme.colorScheme.error
-                        voice -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        voice -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
                     },
                     contentColor = when {
                         recording -> MaterialTheme.colorScheme.onError
-                        voice -> MaterialTheme.colorScheme.onSecondaryContainer
+                        voice -> MaterialTheme.colorScheme.onPrimary
                         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                     },
-                    modifier = Modifier.padding(end = 8.dp).size(if (recording) 48.dp else 36.dp).pointerInput(voice) {
-                        detectTapGestures(onPress = {
+                    modifier = Modifier.size(48.dp).pointerInput(voice) {
+                        val cancelAt = with(density) { 110.dp.toPx() }
+                        val lockAt = with(density) { 80.dp.toPx() }
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
                             if (!voice) {
                                 onVoiceUnavailable()
-                            } else if (onRecordStart()) {
-                                tryAwaitRelease()
-                                onRecordEnd()
+                                return@awaitEachGesture
                             }
-                        })
+                            if (!onRecordStart()) return@awaitEachGesture
+                            slide = 0f
+                            var outcome = "send" // what releasing does: send, unless slid away first
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                slide = dx
+                                if (dx < -cancelAt) { outcome = "cancel"; break }
+                                if (dy < -lockAt) { outcome = "lock"; break }
+                                if (!change.pressed) break
+                                change.consume()
+                            }
+                            slide = 0f
+                            when (outcome) {
+                                "cancel" -> onRecordCancel()
+                                "lock" -> onRecordLock()
+                                else -> onRecordSend()
+                            }
+                        }
                     }) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Mic, if (voice) "Hold to record a voice message" else "Voice messages are off",
-                            modifier = Modifier.size(20.dp))
+                            modifier = Modifier.size(22.dp))
                     }
                 }
-                FilledIconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.ArrowUpward, "Send", modifier = Modifier.size(20.dp))
-                }
             }
+        }
+        if (emojiOpen && !recording) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx -> androidx.emoji2.emojipicker.EmojiPickerView(ctx).apply {
+                    setOnEmojiPickedListener { onEmoji(it.emoji) }
+                } },
+                modifier = Modifier.fillMaxWidth().height(300.dp).padding(top = 6.dp))
         }
     }
 }

@@ -85,7 +85,15 @@ data class ProfileUi(
     val problem: String? = null, // why it is offline, if known
     val commands: List<Command> = emptyList(), // slash commands
     val voice: Boolean = false, // offer voice messages (record button)
+    val everOnline: Boolean = false, // reached at least once since the app started
+    val downSince: Long? = null, // when it stopped answering after having answered (ms), null while fine
+    val restarting: Boolean = false, // Hermes said it is shutting down or restarting, and is not back yet
+    val backOnlineAt: Long = 0, // when it came back after being down or restarting (ms): "Back online" for a moment
 )
+
+/** This profile stopped answering: remember since when, if it had answered before (not on the first try). */
+fun ProfileUi.offline(problem: String?): ProfileUi = copy(online = false, problem = problem,
+    downSince = downSince ?: if (everOnline) System.currentTimeMillis() else null)
 
 /** A paired server (one Hermes deployment) as the UI shows it. */
 data class ServerUi(
@@ -121,6 +129,7 @@ data class UiState(
     val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
     val playing: String? = null, // id of the voice message playing now
     val notice: String? = null, // a passing notice from Hermes (e.g. "restarting"), shown as a banner until closed
+    val unanswered: Set<String> = emptySet(), // "server/profile/conversation" whose last message Hermes went down on
 ) {
     /** Unread messages from Hermes in one conversation. */
     fun unread(serverId: String, profile: String, conversationId: String): Int {
@@ -179,6 +188,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var saved: List<SavedServer> = emptyList() // servers as stored
     private val apis = mutableMapOf<String, IzmirApi>() // server id → client
     private val cursors = mutableMapOf<String, Long>() // chatKey → sync cursor
+    private val boots = mutableMapOf<String, String>() // chatKey → Izmir's boot id at the last sync (a change = restart)
     private val serverJobs = mutableMapOf<String, Job>() // server id → profile-list loop
     private val profileJobs = mutableMapOf<String, Job>() // chatKey → sync loop
     private var outbox: List<OutboxItem> = emptyList() // unsent messages
@@ -313,17 +323,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setSeen(serverId, profile, "", chats?.conversations?.keys?.maxOfOrNull { chats.newest(it) } ?: 0.0)
     }
 
-    /** Hermes's restart and shutdown notices: the newest recent one becomes a banner (never a chat message). */
-    private fun showNotices(serverId: String, profile: String, events: List<app.purpie.net.Event>) {
+    /** Hermes's restart and shutdown notices: the newest recent one becomes a banner (never a chat message) and sets the
+     *  profile's status; returns true when it says Hermes is going down. */
+    private fun showNotices(serverId: String, profile: String, events: List<app.purpie.net.Event>): Boolean {
         val now = System.currentTimeMillis() / 1000.0
         val newest = events.filter { it.kind == "notice" }.lastOrNull { e ->
             val at = e.data["at"]?.jsonPrimitive?.doubleOrNull ?: 0.0
             now - at < NOTICE_FRESH_S
-        } ?: return
-        val text = newest.data["text"]?.jsonPrimitive?.contentOrNull ?: return
+        } ?: return false
+        val text = newest.data["text"]?.jsonPrimitive?.contentOrNull ?: return false
+        // "down": Hermes is stopping or restarting (older Izmir sends no kind: its down notices start with ⚠️).
+        val down = (newest.data["kind"]?.jsonPrimitive?.contentOrNull ?: if (text.startsWith("⚠")) "down" else "online") == "down"
+        if (down) profileRestarting(serverId, profile) else profileOnline(serverId, profile, back = true)
         val server = _state.value.servers.firstOrNull { it.id == serverId }
         val name = server?.profile(profile)?.name ?: profile
         _state.update { it.copy(notice = "$name · $text") }
+        return down
+    }
+
+    /** A profile answered: clear its down state; after being down or restarting, show "Back online" for a moment.
+     *  While restarting, an answer before any failure is the old gateway finishing its last requests: it stays
+     *  "restarting" unless [back] (Hermes said it is back). */
+    private fun profileOnline(serverId: String, profile: String, back: Boolean = false) = updateProfile(serverId, profile) { p ->
+        if (p.restarting && p.online && !back) return@updateProfile p.copy(problem = null)
+        val wasDown = p.restarting || p.downSince != null
+        p.copy(online = true, problem = null, everOnline = true, downSince = null, restarting = false,
+            backOnlineAt = if (wasDown) System.currentTimeMillis() else p.backOnlineAt)
+    }
+
+    /** Hermes said it is going down: mark the profile restarting, and each chat whose last message (yours) has
+     *  no reply yet, since that turn is interrupted. */
+    private fun profileRestarting(serverId: String, profile: String) {
+        updateProfile(serverId, profile) { it.copy(restarting = true, downSince = it.downSince ?: System.currentTimeMillis()) }
+        markInterrupted(serverId, profile)
+    }
+
+    /** Hermes went down: each chat whose last message (yours) has no finished turn was cut off. */
+    private fun markInterrupted(serverId: String, profile: String) {
+        val chats = _state.value.chats[chatKey(serverId, profile)] ?: return
+        val waiting = chats.conversations.keys.filter { conv -> app.purpie.data.unansweredTurn(chats.itemsOf(conv)) != null }
+            .map { "$serverId/$profile/$it" }
+        if (waiting.isNotEmpty()) _state.update { it.copy(unanswered = it.unanswered + waiting) }
     }
 
     /** Close the notice banner. */
@@ -634,6 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun send(serverId: String, profile: String, conversationId: String, text: String) {
         val body = text.trim()
         if (body.isEmpty()) return
+        _state.update { it.copy(unanswered = it.unanswered - "$serverId/$profile/$conversationId") } // asked again
         val item = OutboxItem(serverId, profile, UUID.randomUUID().toString().replace("-", ""), conversationId, body,
             System.currentTimeMillis() / 1000.0)
         addLocal(serverId, profile, conversationId, item.id, body, Delivery.SENDING)
@@ -914,7 +955,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
                 val rejected = e is ApiException && e.code == 401
                 updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
-                    profiles = s.profiles.map { it.copy(online = false, problem = problem) }) }
+                    profiles = s.profiles.map { it.offline(problem) }) }
                 if (rejected) {
                     dropServerData(serverId) // revoked: nothing of it stays on the phone
                     return // nothing to retry until the phone is paired again
@@ -968,15 +1009,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
                 more = out.more
                 updateChats(serverId, profile) { it.apply(out.events) }
-                showNotices(serverId, profile, out.events)
+                val goingDown = showNotices(serverId, profile, out.events)
                 _state.update { s -> s.copy(typing = s.typing + (key to out.typing.toSet())) }
-                updateProfile(serverId, profile) { it.copy(online = true, problem = null) }
+                // A new boot id: Izmir (and the gateway) restarted and is back, whatever notices got through.
+                val restarted = out.boot.isNotEmpty() && boots[key]?.let { it != out.boot } == true
+                if (out.boot.isNotEmpty()) boots[key] = out.boot
+                if (restarted) markInterrupted(serverId, profile)
+                // It answered; but if it just said it is going down, keep "restarting" until it is back.
+                if (goingDown && !restarted) updateProfile(serverId, profile) { it.copy(online = true, problem = null, everOnline = true) }
+                else profileOnline(serverId, profile, back = restarted)
                 failures = 0
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
-                updateProfile(serverId, profile) { it.copy(online = false, problem = problem) }
+                updateProfile(serverId, profile) { it.offline(problem) }
                 needInfo = true
                 more = false
                 failures++

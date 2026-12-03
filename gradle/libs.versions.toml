@@ -1,5 +1,6 @@
 # Versions: latest stable when the project was created.
 [versions]
+emojiPicker = "1.7.0"
 agp = "9.5.2"
 kotlin = "2.4.21"
 composeBom = "2026.11.01"
@@ -17,6 +18,7 @@ androidxTestExt = "1.3.0"
 androidxTestRunner = "1.7.0"
 
 [libraries]
+androidx-emoji-picker = { module = "androidx.emoji2:emoji2-emojipicker", version.ref = "emojiPicker" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }

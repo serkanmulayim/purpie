@@ -31,6 +31,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.purpie.AppViewModel
 import app.purpie.Screen
 
+/** How long a notice banner stays before closing by itself (milliseconds). */
+private const val NOTICE_SHOWN_MS = 4_000L
+
 /** Root: picks the screen from state and shows the error dialog. */
 @Composable
 fun App(vm: AppViewModel) {
@@ -57,7 +60,10 @@ fun App(vm: AppViewModel) {
                 is Screen.ServerSettings -> ServerSettingsScreen(state, s.serverId, vm)
             }
         }
-        state.notice?.let { text -> NoticeBanner(text, vm::dismissNotice) }
+        // Inside a chat the status line shows it instead (ChatScreen); elsewhere, a passing banner.
+        state.notice?.let { text ->
+            if (state.screen is Screen.Chat) LaunchedEffect(text) { vm.dismissNotice() } else NoticeBanner(text, vm::dismissNotice)
+        }
         state.error?.let { msg ->
             AlertDialog(onDismissRequest = vm::dismissError, confirmButton = {
                 TextButton(onClick = vm::dismissError) { Text("OK") }
@@ -66,9 +72,14 @@ fun App(vm: AppViewModel) {
     }
 }
 
-/** A passing notice from Hermes (e.g. it is restarting) at the top of the screen, with a close button. */
+/** A passing notice from Hermes (e.g. it is restarting) at the top of the screen: it closes by itself after
+ *  [NOTICE_SHOWN_MS], or earlier with its close button. */
 @Composable
 private fun NoticeBanner(text: String, onClose: () -> Unit) {
+    LaunchedEffect(text) { // a new notice starts the time again
+        kotlinx.coroutines.delay(NOTICE_SHOWN_MS)
+        onClose()
+    }
     Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.TopCenter) {
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.inverseSurface,

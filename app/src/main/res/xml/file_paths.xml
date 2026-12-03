@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the private temporary copies handed to other apps (opening, sharing) are reachable through the provider. -->
+<!-- Only the private temporary copies handed to other apps (opening, sharing) and the photo being taken by the
+     camera app are reachable through the provider. -->
 <paths>
     <cache-path name="shared" path="shared/" />
+    <cache-path name="camera" path="camera/" />
 </paths>
