@@ -53,6 +53,8 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+    // Izmir's test vectors, one copy for both apps (shared/test-vectors).
+    sourceSets["test"].resources.directories.add(rootProject.file("../shared/test-vectors").path)
 }
 
 dependencies {

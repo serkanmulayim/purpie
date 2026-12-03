@@ -62,9 +62,9 @@ jobs:
           done
           export PURPIE_KEYSTORE_PATH="$RUNNER_TEMP/purpie-release.jks"
           echo "$PURPIE_KEYSTORE_B64" | base64 -d > "$PURPIE_KEYSTORE_PATH"
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          (cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease)
           rm -f "$PURPIE_KEYSTORE_PATH"
-          cp app/build/outputs/apk/release/app-release.apk "purpie-$VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "purpie-$VERSION.apk"
       - name: Publish the release
         env:
           VERSION: ${{ steps.version.outputs.next }}

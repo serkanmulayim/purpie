@@ -1,12 +1,12 @@
-# Purpie iOS on every push and pull request that changes ios/: the unit tests (crypto vectors, signing, pinning, sync,
+# Purpie iOS on every push and pull request that changes ios/ or shared/: the unit tests (crypto vectors, signing, pinning, sync,
 # cache, voice) and a Simulator build, then the UI tests of the whole app against a real Izmir (its echo gateway).
 name: iOS
 
 on:
   push:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "shared/**", ".github/workflows/ios.yml"]
   pull_request:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "shared/**", ".github/workflows/ios.yml"]
 
 permissions:
   contents: read
@@ -24,6 +24,9 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$xcode"
           xcodebuild -version
+      - name: Test vectors match the shared copy
+        # SwiftPM resources must be inside the package, so it keeps a copy of shared/test-vectors.
+        run: cmp shared/test-vectors/izmir-vectors.json ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json
       - name: Run the unit tests
         working-directory: ios/PurpieKit
         run: swift test

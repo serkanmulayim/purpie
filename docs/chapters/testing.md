@@ -24,8 +24,8 @@ The emulator can't scan the terminal: in **Or enter it by hand**, paste the pair
 
 ## 2. Phone
 
-The phone needs Android 12 or newer. Install with `./gradlew installDebug` (USB or wireless debugging), or copy
-`app/build/outputs/apk/debug/app-debug.apk` to the phone. Some phones (e.g. Samsung Auto Blocker) block installs
+The phone needs Android 12 or newer. Install with `cd android && ./gradlew installDebug` (USB or wireless debugging), or copy
+`android/app/build/outputs/apk/debug/app-debug.apk` to the phone. Some phones (e.g. Samsung Auto Blocker) block installs
 from outside an app store until that protection is turned off. The phone reaches Izmir by one of the
 [routes](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#2-routes).
 
@@ -64,14 +64,15 @@ from outside an app store until that protection is turned off. The phone reaches
 From the repo root, with no emulator, phone or Hermes needed:
 
 ```bash
-./gradlew testDebugUnitTest
+cd android && ./gradlew testDebugUnitTest
 ```
 
 The same tests run on GitHub for every push (the badge in the README).
 
-They cover the crypto against Izmir's shared test vectors (`app/src/test/resources/izmir-vectors.json`), signed
+They cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`), signed
 requests and responses, certificate pinning, addresses, sync and statistics. After a protocol change in Izmir, copy
-its `tests/vectors.json` over that file first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
+its `tests/vectors.json` over that file and over the iOS copy
+(`ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json`, which GitHub checks is identical) first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 
 ## 6. iPhone and iPad
 
@@ -111,6 +112,6 @@ the app from nothing, so tests do not depend on each other:
 
 The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file
 (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
-both kinds of tests for every change under `ios/` (`.github/workflows/ios.yml`) and keeps the screenshots.
+both kinds of tests for every change under `ios/` or `shared/` (`.github/workflows/ios.yml`) and keeps the screenshots.
 
 [← Docs index](../index.md)

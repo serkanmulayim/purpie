@@ -1,10 +1,12 @@
-.gradle/
-build/
-app/build/
-local.properties
+# Android (android/)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
 .idea/
 *.iml
-.kotlin/
+.DS_Store
 # Kept local on purpose (same as the other repos).
 CLAUDE.md
 

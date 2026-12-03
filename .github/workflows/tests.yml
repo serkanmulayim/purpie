@@ -1,12 +1,12 @@
 # Runs Purpie Android's unit tests (crypto vectors, signing, pinning, sync, addresses) on every push and pull request
-# (changes only under ios/ have their own workflow).
+# that changes android/ or shared/ (ios/ has its own workflow).
 name: Tests
 
 on:
   push:
-    paths-ignore: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["android/**", "shared/**", ".github/workflows/tests.yml"]
   pull_request:
-    paths-ignore: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["android/**", "shared/**", ".github/workflows/tests.yml"]
 
 permissions:
   contents: read
@@ -20,6 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run the unit tests
+        working-directory: android
         run: |
           # The newest JDK on the machine (the build needs 17 or newer).
           for v in 25 21 17; do
