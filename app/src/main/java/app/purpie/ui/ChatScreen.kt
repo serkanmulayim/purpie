@@ -126,6 +126,9 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
         saving = null
     }
     val typing = state.typing[key].orEmpty().contains(conversationId)
+    // On screen: Hermes's messages here are read, including ones that arrive while it stays open.
+    val newestFromHermes = state.chats[key]?.newest(conversationId) ?: 0.0
+    LaunchedEffect(newestFromHermes) { vm.markRead(serverId, profile, conversationId) }
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     // System file picker; the typed text goes along as the file's caption.

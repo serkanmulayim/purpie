@@ -115,7 +115,20 @@ data class UiState(
     val cacheLimit: Int = Prefs.DEFAULT_CACHE_LIMIT, // messages kept per chat on the phone
     val keepFiles: KeepFiles = KeepFiles.WEEK, // how long downloaded files stay on the phone
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
-)
+    val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
+) {
+    /** Unread messages from Hermes in one conversation. */
+    fun unread(serverId: String, profile: String, conversationId: String): Int {
+        val key = chatKey(serverId, profile)
+        return chats[key]?.unread(conversationId, seen[key].orEmpty()) ?: 0
+    }
+
+    /** Unread messages from Hermes in a whole profile. */
+    fun unreadTotal(serverId: String, profile: String): Int {
+        val key = chatKey(serverId, profile)
+        return chats[key]?.unreadTotal(seen[key].orEmpty()) ?: 0
+    }
+}
 
 /** Largest file the app uploads (Izmir accepts up to 25 MB). */
 const val MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -244,9 +257,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         for (profile in withContext(Dispatchers.IO) { cache.profiles(serverId) }) {
             val stored = withContext(Dispatchers.IO) { cache.load(serverId, profile) }
             val key = chatKey(serverId, profile)
+            loadSeen(serverId, profile)
             stored.cursor?.let { cursors[key] = it; app.purpie.data.AppState.cursors[key] = it }
             runCatching { api.openStored(stored.conversations, stored.messages) }
                 .onSuccess { events -> updateChats(serverId, profile) { it.apply(events) } }
+            setBaselineOnce(serverId, profile)
         }
     }
 
@@ -276,7 +291,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { cache.saveCursor(serverId, profile, latest) }
         val events = api.openStored(conversations, messages)
         updateChats(serverId, profile) { it.apply(events) }
+        loadSeen(serverId, profile)
+        setBaselineOnce(serverId, profile)
         return latest
+    }
+
+    /** First load of a profile on this phone (or chats cached before read markers existed): what it holds so far
+     *  counts as read. */
+    private fun setBaselineOnce(serverId: String, profile: String) {
+        val key = chatKey(serverId, profile)
+        if ("" in _state.value.seen[key].orEmpty()) return
+        val chats = _state.value.chats[key]
+        setSeen(serverId, profile, "", chats?.conversations?.keys?.maxOfOrNull { chats.newest(it) } ?: 0.0)
+    }
+
+    /** Read one profile's read markers from the phone into the state. */
+    private suspend fun loadSeen(serverId: String, profile: String) {
+        val stored = withContext(Dispatchers.IO) { cache.seen(serverId, profile) }
+        _state.update { it.copy(seen = it.seen + (chatKey(serverId, profile) to stored)) }
+    }
+
+    /** Store one read marker ("" = the profile's baseline) and show it at once. */
+    private fun setSeen(serverId: String, profile: String, conversationId: String, until: Double) {
+        val key = chatKey(serverId, profile)
+        _state.update { s -> s.copy(seen = s.seen + (key to (s.seen[key].orEmpty() + (conversationId to until)))) }
+        viewModelScope.launch(Dispatchers.IO) { cache.markSeen(serverId, profile, conversationId, until) }
+    }
+
+    /** The chat is on screen: everything Hermes has sent in it so far is read. */
+    fun markRead(serverId: String, profile: String, conversationId: String) {
+        val key = chatKey(serverId, profile)
+        val newest = _state.value.chats[key]?.newest(conversationId) ?: return
+        if (newest > (_state.value.seen[key]?.get(conversationId) ?: 0.0)) setSeen(serverId, profile, conversationId, newest)
     }
 
     /** Remember that a conversation's oldest message is loaded (nothing older to fetch). */
@@ -346,7 +392,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         app.purpie.data.AppState.cursors.keys.removeAll { it.startsWith("$serverId/") }
         Notifications.clearChats(getApplication())
         _state.update { s -> s.copy(chats = s.chats.filterKeys { !it.startsWith("$serverId/") },
-            olderDone = s.olderDone.filterNot { it.startsWith("$serverId/") }.toSet()) }
+            olderDone = s.olderDone.filterNot { it.startsWith("$serverId/") }.toSet(),
+            seen = s.seen.filterKeys { !it.startsWith("$serverId/") }) }
     }
 
     private fun updateChats(serverId: String, profile: String, change: (ServerChats) -> ServerChats) {

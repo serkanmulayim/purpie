@@ -34,6 +34,7 @@ from outside an app store until that protection is turned off. The phone reaches
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
 - **ⓘ** under a reply for its statistics; attach a file with **+**; tap a file to open it; long-press it for **Save to…** and **Share…**.
 - Long-press a chat to rename or delete it.
+- Unread badges: with Hermes's reply arriving while you are on the chat list (e.g. `hermes send --to izmir "hi"` with the [home chat](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#4-home-chat) on), the chat and its profile show a count; opening the chat clears it.
 - Close Purpie, stop Hermes, open Purpie: the chats still open (stored on the phone).
 - In a long chat, scroll up: older messages load from Hermes.
 - Settings → Chats on this phone: change the messages kept per chat, or clear them (they load again).

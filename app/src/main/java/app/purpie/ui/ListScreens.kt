@@ -1,5 +1,6 @@
 package app.purpie.ui
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -137,6 +138,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                                 }
+                                UnreadBadge(state.unreadTotal(selected.id, p.id))
                                 OnlineDot(p.online)
                             }
                             Separator(Modifier.padding(start = 70.dp))
@@ -272,15 +274,30 @@ fun ConversationsScreen(state: UiState, serverId: String, profile: String, vm: A
                     Row(Modifier.fillMaxWidth().combinedClickable(onClick = { vm.go(Screen.Chat(serverId, profile, c.id)) },
                         onLongClick = { menuFor = c })
                         .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val unread = state.unread(serverId, profile, c.id)
                         Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (unread > 0) FontWeight.Bold else null, modifier = Modifier.weight(1f))
                         Text(whenText(c.updated), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
+                            color = if (unread > 0) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
+                        UnreadBadge(unread, Modifier.padding(start = 8.dp))
                     }
                     Separator(Modifier.padding(horizontal = 16.dp))
                 }
             }
         }
+    }
+}
+
+/** Count of unread messages from Hermes in a small round badge (nothing when 0; "99+" above 99). */
+@Composable
+fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    Box(modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+        .padding(horizontal = 7.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+        Text(if (count > 99) "99+" else count.toString(), color = MaterialTheme.colorScheme.onPrimary,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
     }
 }
 

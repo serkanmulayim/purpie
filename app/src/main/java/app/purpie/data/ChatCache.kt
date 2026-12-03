@@ -25,7 +25,7 @@ data class CachedProfile(
  * opened only for display. Ids, times, senders and statuses are plain. Keeps the newest [limit] messages per
  * conversation; older ones are fetched from Izmir again when needed. App-private storage only.
  */
-class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", null, 2) {
+class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", null, 3) {
     /** Create the tables. */
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE conv (server TEXT NOT NULL, profile TEXT NOT NULL, id TEXT NOT NULL, " +
@@ -37,11 +37,31 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
         db.execSQL("CREATE TABLE cursor (server TEXT NOT NULL, profile TEXT NOT NULL, cursor INTEGER NOT NULL, " +
             "PRIMARY KEY (server, profile))")
         createProfiles(db)
+        createSeen(db)
     }
 
-    /** Version 2 added the profile list (so cached chats can be opened offline). */
+    /** Version 2 added the profile list (so cached chats can be opened offline); version 3 the read markers. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createProfiles(db)
+        if (oldVersion < 3) createSeen(db)
+    }
+
+    /** Read markers: per conversation, Hermes's messages up to `until` (epoch seconds) are read; the row with
+     *  conversation "" is the profile's baseline (everything before its first load on this phone). */
+    private fun createSeen(db: SQLiteDatabase) =
+        db.execSQL("CREATE TABLE IF NOT EXISTS seen (server TEXT NOT NULL, profile TEXT NOT NULL, " +
+            "conversation TEXT NOT NULL, until REAL NOT NULL, PRIMARY KEY (server, profile, conversation))")
+
+    /** One profile's read markers: conversation id ("" = baseline) → read up to (epoch seconds). */
+    fun seen(server: String, profile: String): Map<String, Double> = readableDatabase.rawQuery(
+        "SELECT conversation, until FROM seen WHERE server = ? AND profile = ?", arrayOf(server, profile))
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getDouble(1)) } }
+
+    /** Mark a conversation ("" = the whole profile's baseline) read up to [until]. */
+    fun markSeen(server: String, profile: String, conversation: String, until: Double) = tx { db ->
+        db.insertWithOnConflict("seen", null, ContentValues().apply {
+            put("server", server); put("profile", profile); put("conversation", conversation); put("until", until)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     /** The table of each server's profiles: id, name and list order. */
@@ -133,10 +153,10 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
 
     /** Delete everything cached for one server (forgotten, revoked or paired again). */
     fun deleteServer(server: String) = tx { db ->
-        listOf("conv", "msg", "cursor", "profile").forEach { db.delete(it, "server = ?", arrayOf(server)) }
+        listOf("conv", "msg", "cursor", "profile", "seen").forEach { db.delete(it, "server = ?", arrayOf(server)) }
     }
 
-    /** Delete everything. */
+    /** Delete every cached chat (read markers stay, so unread counts survive the reload). */
     fun clear() = tx { db -> listOf("conv", "msg", "cursor", "profile").forEach { db.delete(it, null, null) } }
 
     /** Run [block] in one transaction. */
@@ -174,6 +194,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
     private fun deleteConversation(db: SQLiteDatabase, server: String, profile: String, id: String) {
         db.delete("conv", "server = ? AND profile = ? AND id = ?", arrayOf(server, profile, id))
         db.delete("msg", "server = ? AND profile = ? AND conversation = ?", arrayOf(server, profile, id))
+        db.delete("seen", "server = ? AND profile = ? AND conversation = ?", arrayOf(server, profile, id))
     }
 
     /** Keep the newest [limit] messages of one conversation. */

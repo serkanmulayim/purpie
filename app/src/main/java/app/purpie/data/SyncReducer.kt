@@ -13,6 +13,9 @@ data class ConversationUi(
     val updated: Double, // epoch seconds of the last activity
 )
 
+/** Message types that count as unread (statistics do not). */
+val UNREAD_TYPES = setOf("text", "file", "card")
+
 /** What the app knows about one server's chats. */
 data class ServerChats(
     val conversations: Map<String, ConversationUi> = emptyMap(), // id → conversation
@@ -20,6 +23,22 @@ data class ServerChats(
 ) {
     /** Conversations, most recent first. */
     fun conversationList(): List<ConversationUi> = conversations.values.sortedByDescending { it.updated }
+
+    /** Hermes's messages, files and cards in a conversation newer than its read marker or the profile's baseline
+     *  ([seen]: conversation id → read up to, "" → baseline). */
+    fun unread(conversationId: String, seen: Map<String, Double>): Int {
+        val until = maxOf(seen[""] ?: 0.0, seen[conversationId] ?: 0.0)
+        return messages[conversationId].orEmpty().values.count {
+            !it.fromUser && it.type in UNREAD_TYPES && it.order > until
+        }
+    }
+
+    /** Unread count of every conversation together. */
+    fun unreadTotal(seen: Map<String, Double>): Int = conversations.keys.sumOf { unread(it, seen) }
+
+    /** Time of the newest message from Hermes in a conversation (0 if none). */
+    fun newest(conversationId: String): Double =
+        messages[conversationId].orEmpty().values.filter { !it.fromUser }.maxOfOrNull { it.order } ?: 0.0
 
     /** One conversation's items in display order. */
     fun itemsOf(conversationId: String): List<ChatItem> =
