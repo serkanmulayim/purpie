@@ -113,7 +113,10 @@ struct AddServerScreen: View {
                 switch parsed {
                 case let .success(p):
                     Note(text: (p.address.isEmpty ? "✓ Code \(p.code). It has no address: enter it below."
-                                : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : ""))
+                                : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : "")
+                         // Izmir pairs in post-quantum mode with devices that support it: say which way this one will pair.
+                         + (p.pqFingerprint == nil ? "" : AppModel.pqSupported ? " Pairs in post-quantum mode."
+                            : " Not post-quantum: this device pairs with P-256 (it does not support post-quantum pairing, which needs iOS 26 or newer)."))
                 case let .failure(e):
                     Note(text: "✗ \((e as? LocalizedError)?.errorDescription ?? "\(e)")")
                 }
@@ -271,6 +274,7 @@ struct ServerSettingsScreen: View {
                 Separator().padding(.top, 16)
                 SectionTitle(text: "This device")
                 Note(text: server.online ? "Online." : (server.problem ?? "Connecting…"))
+                Note(text: server.postQuantumLine(supported: AppModel.pqSupported))
                 Note(text: "Profiles: " + (server.profiles.isEmpty ? "none running Izmir" : server.profiles.map { "\($0.name) (\($0.id))" }
                     .joined(separator: ", ")) + ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
                 Note(text: "To lock this device out from the Hermes side: `hermes izmir devices`, then `hermes izmir revoke <id>`.")

@@ -16,7 +16,7 @@ object AppState {
 /** A client for a saved Hermes at [url] with its keys and pinned certificate; null if they cannot be unsealed. */
 fun apiFor(server: SavedServer, url: String = server.url, readTimeoutSeconds: Long = 40,
            onKeysChanged: (Keyring) -> Unit = {}): IzmirApi? {
-    val ring = Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it, KeystoreDeviceKeys::load) } ?: return null
+    val ring = Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it) { alias, kem, dsa -> KeystoreDeviceKeys.load(alias, kem, dsa) } } ?: return null
     return IzmirApi(url, ring, onKeysChanged = { onKeysChanged(ring) },
         http = IzmirApi.pinned(IzmirCrypto.b64d(server.tlsPin), readTimeoutSeconds))
 }

@@ -21,6 +21,8 @@ data class Health(
     val server: String = "", // "izmir"
     val version: String = "", // Izmir's version, e.g. 0.1.0
     val protocol: ProtocolRange = ProtocolRange(), // protocols it serves
+    @kotlinx.serialization.SerialName("post_quantum")
+    val postQuantum: Boolean = false, // this Izmir pairs capable phones in post-quantum mode (false: its Python lacks the algorithms)
 )
 
 /** A Hermes profile served by Izmir. */

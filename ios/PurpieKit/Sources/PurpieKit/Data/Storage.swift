@@ -34,9 +34,12 @@ public struct SavedServer: Codable, Equatable, Sendable {
     public var deviceId: String // this device's id on the server
     public var sealedKeys: String // device key name and KEKs (Keyring JSON) sealed with Secrets
     public var tlsPin: String // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
+    public var postQuantum: Bool? // true: this pairing is post-quantum; nil (saved before this field) or false: P-256
 
     /// A saved server from its parts.
-    public init(id: String, name: String, url: String, deviceId: String, sealedKeys: String, tlsPin: String) {
+    public init(id: String, name: String, url: String, deviceId: String, sealedKeys: String, tlsPin: String,
+                postQuantum: Bool? = nil) {
+        self.postQuantum = postQuantum
         self.id = id
         self.name = name
         self.url = url

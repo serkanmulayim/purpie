@@ -6,18 +6,24 @@ public final class Keyring: @unchecked Sendable {
     public let deviceId: String // this device's id on the server (part of the KEK AAD and of every call)
     public let device: DeviceKeys // key agreement (unlocks KEKs) and signing (every call)
     public let serverKey: Data // Izmir's pairing public key from the QR; signs every answer
+    public let serverDsa: Data? // post-quantum pairing: Izmir's ML-DSA-87 public key (also signs every answer)
     private let lock = NSLock() // guards keks and current (sync loops run concurrently)
     private var keks: [String: Data] // kek id → key; replaced when /v1/keys brings new ones
     private var currentId: String // KEK for new items
 
     /// A keyring from its parts.
-    public init(deviceId: String, device: DeviceKeys, serverKey: Data, keks: [String: Data], current: String) {
+    public init(deviceId: String, device: DeviceKeys, serverKey: Data, keks: [String: Data], current: String,
+                serverDsa: Data? = nil) {
+        self.serverDsa = serverDsa
         self.deviceId = deviceId
         self.device = device
         self.serverKey = serverKey
         self.keks = keks
         self.currentId = current
     }
+
+    /// True when this pairing is post-quantum (set at pairing; never changes for a pairing).
+    public var pq: Bool { serverDsa != nil }
 
     /// The id of the KEK for new items.
     public var current: String { lock.withLock { currentId } }
@@ -32,14 +38,23 @@ public final class Keyring: @unchecked Sendable {
     }
 
     /// Take the KEKs of a pairing or /v1/keys answer {current, epk, keys: [{id, key}]}: unlock them with the device key.
+    /// A post-quantum pairing needs {pq: {ct}} too (an answer without it is refused) and unlocks with both secrets.
     public func take(_ answer: JSON) throws {
         guard let epkText = answer["epk"]?.string, let items = answer["keys"]?.array,
               let current = answer["current"]?.string else { throw CryptoError("bad key answer") }
-        let wrap = IzmirCrypto.kekWrapKey(try device.agree(try IzmirCrypto.loadPublic(try IzmirCrypto.b64d(epkText))))
+        let shared = try device.agree(try IzmirCrypto.loadPublic(try IzmirCrypto.b64d(epkText)))
+        let wrap: Data
+        if pq {
+            guard let ct = answer["pq"]?["ct"]?.string else { throw CryptoError("keys without the post-quantum part") }
+            wrap = IzmirCrypto.pqKekWrapKey(shared, try device.decapsulate(try IzmirCrypto.b64d(ct)))
+        } else {
+            wrap = IzmirCrypto.kekWrapKey(shared)
+        }
         var next = lock.withLock { keks }
         for item in items {
             guard let id = item["id"]?.string, let key = item["key"]?.string else { throw CryptoError("bad key answer") }
-            next[id] = try IzmirCrypto.unseal(wrap, try IzmirCrypto.b64d(key), aad: IzmirCrypto.deviceKekAad(id, deviceId))
+            let aad = pq ? IzmirCrypto.pqDeviceKekAad(id, deviceId) : IzmirCrypto.deviceKekAad(id, deviceId)
+            next[id] = try IzmirCrypto.unseal(wrap, try IzmirCrypto.b64d(key), aad: aad)
         }
         lock.withLock {
             keks = next
@@ -51,15 +66,19 @@ public final class Keyring: @unchecked Sendable {
     public func toJSON() -> String {
         let (k, c) = lock.withLock { (keks, currentId) }
         let kekPairs = k.keys.sorted().map { ($0, JSON.string(IzmirCrypto.b64e(k[$0]!))) }
-        return obj(("deviceId", .string(deviceId)), ("keyAlias", .string(device.alias)),
-                   ("serverKey", .string(IzmirCrypto.b64e(serverKey))), ("keks", .object(kekPairs)),
-                   ("current", .string(c))).text
+        var pairs: [(String, JSON)] = [
+            ("deviceId", .string(deviceId)), ("keyAlias", .string(device.alias)),
+            ("serverKey", .string(IzmirCrypto.b64e(serverKey))), ("keks", .object(kekPairs)), ("current", .string(c))]
+        if let serverDsa { pairs.append(("serverDsa", .string(IzmirCrypto.b64e(serverDsa)))) }
+        return JSON.object(pairs).text
     }
 
-    /// A keyring from the pairing answer.
-    public static func fromPairing(_ answer: JSON, device: DeviceKeys, serverKey: Data) throws -> Keyring {
+    /// A keyring from the pairing answer; [serverDsa]: Izmir's checked ML-DSA key of a post-quantum pairing.
+    public static func fromPairing(_ answer: JSON, device: DeviceKeys, serverKey: Data,
+                                   serverDsa: Data? = nil) throws -> Keyring {
         guard let id = answer["device_id"]?.string else { throw CryptoError("no device id") }
-        let ring = Keyring(deviceId: id, device: device, serverKey: serverKey, keks: [:], current: "")
+        let ring = Keyring(deviceId: id, device: device, serverKey: serverKey, keks: [:], current: "",
+                           serverDsa: serverDsa)
         try ring.take(answer)
         return ring
     }
@@ -74,6 +93,10 @@ public final class Keyring: @unchecked Sendable {
             guard let s = value.string, let key = try? IzmirCrypto.b64d(s) else { return nil }
             keks[id] = key
         }
-        return Keyring(deviceId: deviceId, device: device, serverKey: serverKey, keks: keks, current: current)
+        let serverDsa = j["serverDsa"]?.string.flatMap { try? IzmirCrypto.b64d($0) }
+        // A post-quantum pairing must come back whole: this device's two extra keys and Izmir's ML-DSA key.
+        guard (serverDsa != nil) == device.pq else { return nil }
+        return Keyring(deviceId: deviceId, device: device, serverKey: serverKey, keks: keks, current: current,
+                       serverDsa: serverDsa)
     }
 }

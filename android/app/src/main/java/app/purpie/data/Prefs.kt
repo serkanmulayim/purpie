@@ -19,6 +19,8 @@ data class SavedServer(
     val deviceId: String, // this phone's id on the server
     val sealedKeys: String, // device key and KEKs (Keyring JSON) sealed with the Keystore key
     val tlsPin: String, // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
+    val postQuantum: Boolean = false, // this pairing is post-quantum (ML-KEM-1024 and ML-DSA-87 next to P-256)
+    val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
 )
 
 /** A message written while the server could not be reached; sent when it can. */

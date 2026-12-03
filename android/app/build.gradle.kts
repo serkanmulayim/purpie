@@ -73,6 +73,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.markdown.m3)
+    implementation(libs.bouncycastle) // ML-KEM-1024 and ML-DSA-87 (post-quantum pairing); Android has no ML-KEM
     implementation(libs.code.scanner) // QR scan for pairing (Google Play services UI; no camera permission)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)

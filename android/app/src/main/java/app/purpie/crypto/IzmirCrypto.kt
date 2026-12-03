@@ -2,6 +2,7 @@ package app.purpie.crypto
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -47,6 +48,14 @@ object IzmirCrypto {
     const val PAIR_PREFIX = "izmir1." // pairing text prefix
     const val QR_TLS_PROXY = 0x01 // pairing flag: HTTPS ends at a proxy (not supported by this app yet)
     const val QR_PASSPHRASE = 0x02 // pairing flag: pairing needs the passphrase; a 16-byte salt follows the flags
+    const val QR_POST_QUANTUM = 0x04 // pairing flag: Izmir offers post-quantum pairing; a 48-byte fingerprint ends the text
+    const val PQ_V = "izmir/v2" // post-quantum mode: prefix of its AAD and signed strings, and its HKDF salt
+    const val PQ_FINGERPRINT_BYTES = 48 // SHA-384 of Izmir's ML-KEM public key followed by its ML-DSA public key
+    const val PQ_MIN_SDK = 37 // first Android version (17) on which this app pairs in post-quantum mode
+    val PQ_CAPS = listOf("ml-kem-1024", "ml-dsa-87") // what a phone lists when pairing to get post-quantum mode
+
+    /** The capabilities this phone lists when pairing, worked out from its API level [sdk]. */
+    fun capabilities(sdk: Int): List<String> = if (sdk >= PQ_MIN_SDK) PQ_CAPS else emptyList()
     const val SALT_BYTES = 16 // passphrase salt
     const val PASSPHRASE_ITERATIONS = 600_000 // PBKDF2-HMAC-SHA256 rounds, as Izmir
 
@@ -246,12 +255,14 @@ object IzmirCrypto {
         val serverKey: ByteArray, // the server's static public key (65 bytes)
         val tlsPin: ByteArray, // SHA-256 of the server's TLS certificate (the only one the app trusts)
         val salt: ByteArray? = null, // passphrase salt; set when pairing needs the passphrase
+        val pqFingerprint: ByteArray? = null, // SHA-384 of Izmir's post-quantum keys; set when Izmir offers that mode
     )
 
     /**
      * Parse a pairing text; [CryptoException] if it is not one. Format: `izmir1.` + base64url of [address length]
      * [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes]
-     * [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with [QR_PASSPHRASE]].
+     * [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with [QR_PASSPHRASE]][post-quantum key
+     * fingerprint, 48 bytes, only with [QR_POST_QUANTUM]].
      */
     fun parsePairing(text: String): PairingText {
         val t = text.trim()
@@ -261,11 +272,16 @@ object IzmirCrypto {
         val base = 1 + n + 9 + 33 + 32 // bytes before the optional flags
         if (n < 0 || raw.size < base) throw CryptoException("This pairing code is damaged; show a new one.")
         val flags = if (raw.size > base) raw[base].toInt() and 0xFF else 0
-        if (flags and QR_PASSPHRASE.inv() != 0) throw CryptoException("This pairing code needs a newer app; update Purpie.")
-        val expected = base + if (flags == 0) 0 else 1 + SALT_BYTES
+        if (flags and (QR_PASSPHRASE or QR_POST_QUANTUM).inv() != 0) {
+            throw CryptoException("This pairing code needs a newer app; update Purpie.")
+        }
+        val saltEnd = base + 1 + if (flags and QR_PASSPHRASE != 0) SALT_BYTES else 0
+        val expected = if (flags == 0) base else saltEnd + if (flags and QR_POST_QUANTUM != 0) PQ_FINGERPRINT_BYTES else 0
         if (raw.size != expected) throw CryptoException("This pairing code is damaged; show a new one.")
         return PairingText(String(raw, 1, n), String(raw, 1 + n, 9), decompress(raw.copyOfRange(1 + n + 9, 1 + n + 42)),
-            raw.copyOfRange(base - 32, base), if (flags != 0) raw.copyOfRange(base + 1, expected) else null)
+            raw.copyOfRange(base - 32, base),
+            if (flags and QR_PASSPHRASE != 0) raw.copyOfRange(base + 1, saltEnd) else null,
+            if (flags and QR_POST_QUANTUM != 0) raw.copyOfRange(saltEnd, expected) else null)
     }
 
     /**
@@ -314,33 +330,138 @@ object IzmirCrypto {
     /** Key of Izmir's pairing answer, from both shared secrets and the passphrase key (if any). */
     fun pairRespKey(es: ByteArray, ee: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + ee + psk, "pair-resp")
 
-    /** One pairing in progress: build the request, then open the response. */
+    // -- post-quantum mode: ML-KEM-1024 and ML-DSA-87 next to P-256, HKDF-SHA384, strings under izmir/v2 --------------
+
+    /** SHA-384 of [data]. */
+    private fun sha384(data: ByteArray): ByteArray = java.security.MessageDigest.getInstance("SHA-384").digest(data)
+
+    /** What the QR carries of Izmir's post-quantum keys: SHA-384 over the ML-KEM key followed by the ML-DSA key. */
+    fun pqFingerprint(kemPublic: ByteArray, dsaPublic: ByteArray): ByteArray = sha384(kemPublic + dsaPublic)
+
+    /** HKDF-SHA384 (salt "izmir/v2") → 32 bytes: every key derived in post-quantum mode. */
+    fun pqHkdf(ikm: ByteArray, info: String): ByteArray {
+        val mac = Mac.getInstance("HmacSHA384")
+        mac.init(SecretKeySpec(PQ_V.toByteArray(), "HmacSHA384"))
+        val prk = mac.doFinal(ikm)
+        mac.init(SecretKeySpec(prk, "HmacSHA384"))
+        return mac.doFinal(info.toByteArray() + byteArrayOf(1)).copyOf(KEY_BYTES) // the first 32 bytes of one block
+    }
+
+    /** base64url SHA-384 of the parts joined with "|": puts long values (ML-KEM keys, ciphertexts) into an AAD. */
+    fun pqDigest(vararg parts: String): String = b64e(sha384(parts.joinToString("|").toByteArray()))
+
+    /** AAD of the post-quantum pairing request. */
+    fun pqPairReqAad(appEpk: String, kemCt: String, kemEpk: String) = "$PQ_V|pair|req|$appEpk|${pqDigest(kemCt, kemEpk)}"
+
+    /** AAD of the post-quantum pairing response; [caps]: the capability list this phone sent, which the answer is bound to. */
+    fun pqPairRespAad(appEpk: String, serverEpk: String, kemCt: String, kemEpk: String, serverKemCt: String,
+                      caps: List<String>) =
+        "$PQ_V|pair|resp|$appEpk|$serverEpk|${pqDigest(kemCt, kemEpk, serverKemCt, caps.joinToString(","))}"
+
+    /** Key of the post-quantum pairing request: the P-256 secret, the ML-KEM secret [ps] and the passphrase key. */
+    fun pqPairReqKey(es: ByteArray, ps: ByteArray, psk: ByteArray = ByteArray(0)) = pqHkdf(es + ps + psk, "pair-req")
+
+    /** Key of Izmir's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets and the passphrase key. */
+    fun pqPairRespKey(es: ByteArray, ee: ByteArray, ps: ByteArray, pe: ByteArray, psk: ByteArray = ByteArray(0)) =
+        pqHkdf(es + ee + ps + pe + psk, "pair-resp")
+
+    /** AAD of a KEK wrapped for one post-quantum device. */
+    fun pqDeviceKekAad(kekId: String, deviceId: String) = "$PQ_V|kek|$kekId|$deviceId"
+
+    /** AES key that unlocks KEKs sent to a post-quantum device: the P-256 secret and the ML-KEM secret together. */
+    fun pqKekWrapKey(shared: ByteArray, kemSecret: ByteArray): ByteArray = pqHkdf(shared + kemSecret, "kek")
+
+    /** base64url SHA-384 of a body (post-quantum mode). */
+    fun pqBodyHash(body: ByteArray): String = b64e(sha384(body))
+
+    /** What both request signatures of a post-quantum device cover. */
+    fun pqRequestString(method: String, path: String, time: String, nonce: String, body: ByteArray) =
+        "$PQ_V|req|${method.uppercase()}|$path|$time|$nonce|${pqBodyHash(body)}"
+
+    /** What both of Izmir's answer signatures cover for a post-quantum device. */
+    fun pqResponseString(nonce: String, status: Int, body: ByteArray) = "$PQ_V|resp|$nonce|$status|${pqBodyHash(body)}"
+
+    /** Izmir's two post-quantum public keys, as downloaded and checked against the QR ([checkedPqKeys]). */
+    class PqServerKeys(
+        val kem: ByteArray, // ML-KEM-1024 public key: this phone seals a secret to it when pairing
+        val dsa: ByteArray, // ML-DSA-87 public key: checks every answer after pairing
+    )
+
+    /**
+     * Izmir's downloaded post-quantum keys {kem, dsa}, only if they hash to the fingerprint from the QR; otherwise
+     * a [CryptoException], and pairing stops before anything is sealed to them.
+     */
+    fun checkedPqKeys(answer: JsonObject, fingerprint: ByteArray): PqServerKeys {
+        val kem = b64d(answer["kem"]?.jsonPrimitive?.content ?: "")
+        val dsa = b64d(answer["dsa"]?.jsonPrimitive?.content ?: "")
+        if (!java.security.MessageDigest.isEqual(pqFingerprint(kem, dsa), fingerprint)) {
+            throw CryptoException("This Izmir's post-quantum keys do not match the pairing code. Pairing stopped; " +
+                "nothing was sent. Show a new code and try again.")
+        }
+        return PqServerKeys(kem, dsa)
+    }
+
+    /**
+     * One pairing in progress: build the request, then open the response. With [pq] (Izmir's checked post-quantum
+     * keys) the pairing is post-quantum: a secret is sealed to Izmir's ML-KEM key, a one-time ML-KEM key is sent, and
+     * all four secrets go into the keys; [device] must then be a post-quantum device.
+     */
     class Handshake(
         private val pairing: PairingText, // from the QR
         private val eph: KeyPair = newEcKey(), // this app's ephemeral key
         private val psk: ByteArray = ByteArray(0), // the passphrase key ([passphraseKey]), or empty
+        private val pq: PqServerKeys? = null, // Izmir's checked post-quantum keys; null = a P-256 pairing
     ) {
         val epk: String = b64e(publicBytes(eph.public)) // sent in the request
         private val es = ecdh(eph.private, loadPublic(pairing.serverKey)) // secret with the server's static key
+        private val kemSeed = pq?.let { PostQuantum.newKemSeed() } // this pairing's one-time ML-KEM key
+        private val sealed = pq?.let { PostQuantum.encapsulate(it.kem) } // (secret ps, ciphertext) for Izmir's ML-KEM key
+        private val kemCt = sealed?.let { b64e(it.second) } ?: "" // sent in the request
+        private val kemEpk = kemSeed?.let { b64e(PostQuantum.kemPublic(it)) } ?: "" // sent in the request
+        private var caps: List<String> = emptyList() // the capability list sent in the request
 
-        /** Request body {epk, box}: the code, this phone's name and its two public keys, sealed to the server. */
-        fun request(deviceName: String, device: DeviceKeys, code: String = pairing.code, iv: ByteArray? = null): JsonObject {
+        /**
+         * Request body {epk, box} (post-quantum: also {pq: {ct, epk}}): the code, this phone's name, its public keys
+         * and what it supports ([caps], see [capabilities]; left out when empty), sealed to the server. Nobody on the
+         * path can change the list: it is inside the sealed box, and a post-quantum answer is bound to it.
+         */
+        fun request(deviceName: String, device: DeviceKeys, code: String = pairing.code, iv: ByteArray? = null,
+                    caps: List<String> = emptyList()): JsonObject {
+            if (pq != null && !caps.containsAll(PQ_CAPS)) throw CryptoException("a post-quantum pairing lists both capabilities")
+            this.caps = caps
             val inner = buildJsonObject {
                 put("code", code); put("device_name", deviceName)
                 put("agree_key", b64e(device.agreePublic)); put("sign_key", b64e(device.signPublic))
+                if (pq != null) {
+                    put("kem_key", b64e(device.kemPublic ?: throw CryptoException("no ML-KEM key")))
+                    put("dsa_key", b64e(device.dsaPublic ?: throw CryptoException("no ML-DSA key")))
+                }
+                if (caps.isNotEmpty()) put("caps", JsonArray(caps.map { JsonPrimitive(it) }))
             }.toString()
+            val (key, aad) = if (pq != null) pqPairReqKey(es, sealed!!.first, psk) to pqPairReqAad(epk, kemCt, kemEpk)
+                else pairReqKey(es, psk) to pairReqAad(epk)
             return buildJsonObject {
                 put("epk", epk)
-                put("box", b64e(seal(pairReqKey(es, psk), inner.toByteArray(), pairReqAad(epk), iv)))
+                put("box", b64e(seal(key, inner.toByteArray(), aad, iv)))
+                if (pq != null) put("pq", buildJsonObject { put("ct", kemCt); put("epk", kemEpk) })
             }
         }
 
-        /** Open the response: its JSON content {device_id, current, epk, keys}. */
+        /** Open the response: its JSON content {device_id, current, epk, keys} (post-quantum: also {pq: {ct}}). */
         fun finish(response: JsonObject): JsonObject {
             val serverEpk = response["epk"]?.jsonPrimitive?.content ?: throw CryptoException("no server key")
-            val respKey = pairRespKey(es, ecdh(eph.private, loadPublic(b64d(serverEpk))), psk)
+            val ee = ecdh(eph.private, loadPublic(b64d(serverEpk)))
             val box = b64d(response["box"]?.jsonPrimitive?.content ?: "")
-            return json.parseToJsonElement(String(unseal(respKey, box, pairRespAad(epk, serverEpk)))) as JsonObject
+            val (key, aad) = if (pq != null) {
+                // An answer without the ML-KEM part is refused: a post-quantum pairing is never finished with P-256.
+                val serverKemCt = (response["pq"] as? JsonObject)?.get("ct")?.jsonPrimitive?.content
+                    ?: throw CryptoException("no ML-KEM answer")
+                val pe = PostQuantum.decapsulate(kemSeed!!, b64d(serverKemCt))
+                pqPairRespKey(es, ee, sealed!!.first, pe, psk) to pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, caps)
+            } else {
+                pairRespKey(es, ee, psk) to pairRespAad(epk, serverEpk)
+            }
+            return json.parseToJsonElement(String(unseal(key, box, aad))) as JsonObject
         }
     }
 }

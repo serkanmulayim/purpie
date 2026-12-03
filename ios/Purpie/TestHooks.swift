@@ -29,6 +29,9 @@ enum TestHooks {
         try? Data("Purpie test file: end-to-end encrypted both ways.\n".utf8).write(to: url)
         return url
     }
+
+    /// Act as a system older than iOS 26: pair with P-256 and say so (PURPIE_UITEST_OLD_SYSTEM=1).
+    static var oldSystem: Bool { env["PURPIE_UITEST_OLD_SYSTEM"] == "1" }
     #else
     /// Release builds: nothing to reset.
     static func resetIfAsked() {}
@@ -36,5 +39,7 @@ enum TestHooks {
     static var scannedCode: String? { nil }
     /// Release builds: the Files picker is used.
     static var attachment: URL? { nil }
+    /// Release builds: the real system version decides.
+    static var oldSystem: Bool { false }
     #endif
 }

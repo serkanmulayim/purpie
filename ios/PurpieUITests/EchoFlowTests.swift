@@ -143,7 +143,7 @@ final class EchoFlowTests: EchoTestCase {
         wait(app.buttons["Delete"], 5).tap()
         wait(app.alerts.buttons["Delete"], 5).tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: chatRow(renamed))
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed, "the chat is deleted")
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20 * scale), .completed, "the chat is deleted")
         snap("deleted")
     }
 
@@ -202,5 +202,55 @@ final class EchoFlowTests: EchoTestCase {
         wait(app.alerts.buttons["Forget"], 5).tap()
         wait(app.textFields["Pairing text (izmir1.…)"], 10, "back at Add a Hermes")
         snap("forgotten")
+    }
+
+    /// Post-quantum pairing (iOS 26 or newer; Izmir always offers it): the pairing screen says so, a chat works,
+    /// and after a restart of the app (the stored keys are read back) Settings shows the mode.
+    func testPostQuantumPairing() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Post-quantum pairing needs iOS 26 or newer.") }
+        launchFresh()
+        pairByHand()
+        openNewChat()
+        let text = unique("post-quantum")
+        send(text)
+        waitForText("Delivered")
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
+        relaunch()
+        waitForHome()
+        app.buttons["settings"].tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        waitForText("Post-quantum pairing: ML-KEM-1024")
+        snap("settings-post-quantum")
+    }
+
+    /// The same kind of pairing code on a system older than iOS 26 (the app is told to act as one): the pairing
+    /// screen says that this device pairs with P-256, it pairs and chats, and Settings says it is not post-quantum.
+    func testOlderSystemPairsWithP256() {
+        launchFresh(["PURPIE_UITEST_OLD_SYSTEM": "1"])
+        let field = wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        field.tap()
+        field.typeText(nextCode())
+        waitForText("Not post-quantum: this device pairs with P-256")
+        snap("pairing-note")
+        let hostField = app.textFields["Host name or IP"]
+        hostField.tap()
+        hostField.typeText(host)
+        if port != "8790" {
+            let portField = app.textFields["Port"]
+            portField.tap()
+            portField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + port)
+        }
+        app.buttons["pair"].tap()
+        waitForHome()
+        openNewChat()
+        let text = unique("older system")
+        send(text)
+        waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
+        app.buttons["back"].firstMatch.tap()
+        app.buttons["back"].firstMatch.tap()
+        wait(app.buttons["settings"]).tap()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
+        waitForText("Not post-quantum: this pairing uses P-256")
+        snap("settings-p256")
     }
 }

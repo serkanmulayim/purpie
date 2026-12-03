@@ -26,6 +26,13 @@ public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> (Int, [String: String], Data)
 }
 
+/// Result of a health check.
+public struct HealthResult: Sendable {
+    public let ms: Int // round trip in milliseconds
+    public let compat: Compat // whether this app and that Izmir can talk
+    public let postQuantum: Bool // this Izmir pairs capable devices in post-quantum mode
+}
+
 /// Result of pairing: this device's id and its keys.
 public struct PairResult: Sendable {
     public let deviceId: String // this device's id on the server
@@ -116,19 +123,36 @@ public final class IzmirApi: Sendable {
         if let ring {
             let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
             let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
-            let text = IzmirCrypto.requestString(method, target, time, nonce, bytes)
+            // A post-quantum pairing signs the izmir/v2 string with both keys; Izmir refuses one signature alone.
+            let text = ring.pq ? IzmirCrypto.pqRequestString(method, target, time, nonce, bytes)
+                : IzmirCrypto.requestString(method, target, time, nonce, bytes)
             req.setValue(ring.deviceId, forHTTPHeaderField: "X-Izmir-Device")
             req.setValue(time, forHTTPHeaderField: "X-Izmir-Time")
             req.setValue(nonce, forHTTPHeaderField: "X-Izmir-Nonce")
             req.setValue(IzmirCrypto.b64e(try ring.device.sign(Data(text.utf8))), forHTTPHeaderField: "X-Izmir-Signature")
+            if ring.pq {
+                req.setValue(IzmirCrypto.b64e(try ring.device.signPq(Data(text.utf8))),
+                             forHTTPHeaderField: "X-Izmir-Signature-PQ")
+            }
         }
         let (code, headers, out) = try await http.send(req)
         guard let ring else { return (code, out) }
         let signature = headers.first { $0.key.lowercased() == "x-izmir-signature" }?.value ?? ""
-        // An Izmir from before signed health checks answers health unsigned: accepted for health only.
-        if signature.isEmpty, comps.percentEncodedPath == "/v1/health", code == 200 { return (code, out) }
-        guard IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, code, out), signature) else {
-            throw NetError("The answer was not signed by your Izmir (HTTP \(code)). Check the address.")
+        if let serverDsa = ring.serverDsa {
+            // Post-quantum pairing: the answer must carry both of Izmir's signatures over the izmir/v2 string.
+            let answer = IzmirCrypto.pqResponseString(nonce, code, out)
+            let pqSignature = headers.first { $0.key.lowercased() == "x-izmir-signature-pq" }?.value ?? ""
+            guard #available(iOS 26.0, macOS 26.0, *), IzmirCrypto.ecdsaOk(ring.serverKey, answer, signature),
+                  let raw = try? IzmirCrypto.b64d(pqSignature), !raw.isEmpty,
+                  PostQuantum.dsaOk(serverDsa, Data(answer.utf8), raw) else {
+                throw NetError("The answer did not carry both signatures of your Izmir (HTTP \(code)). Check the address.")
+            }
+        } else {
+            // An Izmir from before signed health checks answers health unsigned: accepted for health only.
+            if signature.isEmpty, comps.percentEncodedPath == "/v1/health", code == 200 { return (code, out) }
+            guard IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, code, out), signature) else {
+                throw NetError("The answer was not signed by your Izmir (HTTP \(code)). Check the address.")
+            }
         }
         if code == 401, retry, let serverTime = (try? JSON.parse(out))?["server_time"]?.int {
             await ClockOffsets.shared.set(baseUrl, serverTime - Int64(Date().timeIntervalSince1970))
@@ -140,6 +164,12 @@ public final class IzmirApi: Sendable {
     /// Health check; returns (round trip in ms, compatibility). Throws when the address is not an Izmir server or when
     /// this app and that Izmir cannot talk (the message says which one to update).
     public func health() async throws -> (Int, Compat) {
+        let info = try await healthInfo()
+        return (info.ms, info.compat)
+    }
+
+    /// [health], with whether this Izmir pairs capable devices in post-quantum mode.
+    public func healthInfo() async throws -> HealthResult {
         let start = Date()
         let h: JSON
         do {
@@ -152,17 +182,32 @@ public final class IzmirApi: Sendable {
         guard h["server"]?.string == "izmir" else { throw NetError("Not an Izmir server at this address.") }
         let compat = Compat.of(ProtocolRange(json: h["protocol"]))
         if compat.blocking { throw NetError(compat.notice ?? "") }
-        return (Int(Date().timeIntervalSince(start) * 1000), compat)
+        return HealthResult(ms: Int(Date().timeIntervalSince(start) * 1000), compat: compat,
+                            postQuantum: h["post_quantum"]?.bool ?? false)
     }
 
     /// Pairing handshake with the code and server key from a pairing QR and this device's new [device] keys; [psk]: the
-    /// passphrase key when the QR asks for a passphrase.
+    /// passphrase key when the QR asks for a passphrase. [caps]: what this device supports (`IzmirCrypto.capabilities`), listed inside the sealed request.
+    ///
+    /// Post-quantum when the QR carries a key fingerprint and [device] has post-quantum keys (iOS 26 or newer):
+    /// Izmir's two post-quantum keys are downloaded and must hash to that fingerprint; if not, pairing stops here and
+    /// no pairing request is sent.
     public func pair(_ pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys,
-                     psk: Data = Data()) async throws -> PairResult {
-        let hs = try IzmirCrypto.Handshake(pairing, psk: psk)
+                     psk: Data = Data(), caps: [String] = []) async throws -> PairResult {
+        var pq: IzmirCrypto.PqServerKeys? = nil
+        if let fingerprint = pairing.pqFingerprint, device.pq {
+            let keys = try await callJSON("GET", "/v1/pq-keys")
+            do {
+                pq = try IzmirCrypto.checkedPqKeys(keys, fingerprint: fingerprint)
+            } catch let e as CryptoError {
+                throw NetError(e.message)
+            }
+        }
+        let hs = try IzmirCrypto.Handshake(pairing, psk: psk, pq: pq, caps: caps)
         let answer = try await callJSON("POST", "/v1/pair", body: try hs.request(deviceName: deviceName, device: device))
         do {
-            let ring = try Keyring.fromPairing(try hs.finish(answer), device: device, serverKey: pairing.serverKey)
+            let ring = try Keyring.fromPairing(try hs.finish(answer), device: device, serverKey: pairing.serverKey,
+                                               serverDsa: pq?.dsa)
             return PairResult(deviceId: ring.deviceId, keyring: ring)
         } catch {
             throw NetError("This server's answer could not be verified. Is the address right?")

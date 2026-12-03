@@ -4,6 +4,7 @@ import app.purpie.crypto.CryptoException
 import app.purpie.crypto.DeviceKeys
 import app.purpie.crypto.IzmirCrypto
 import app.purpie.crypto.Keyring
+import app.purpie.crypto.PostQuantum
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -71,6 +72,13 @@ class PinnedTrust(private val pin: ByteArray) : javax.net.ssl.X509TrustManager {
 
 /** Non-2xx answer from an Izmir server; [message] is the server's explanation when it gave one. */
 class ApiException(val code: Int, message: String) : IOException(message)
+
+/** Result of a health check. */
+data class HealthResult(
+    val ms: Long, // round trip in milliseconds
+    val compat: Compat, // whether this app and that Izmir can talk
+    val postQuantum: Boolean = false, // this Izmir pairs capable phones in post-quantum mode
+)
 
 /** Result of pairing: this phone's id and its keys. */
 class PairResult(
@@ -159,18 +167,33 @@ class IzmirApi(
         if (ring != null) {
             val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
             val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
-            val text = IzmirCrypto.requestString(method, target, time, nonce, bytes)
+            // A post-quantum pairing signs the izmir/v2 string with both keys; Izmir refuses one signature alone.
+            val text = if (ring.pq) IzmirCrypto.pqRequestString(method, target, time, nonce, bytes)
+                else IzmirCrypto.requestString(method, target, time, nonce, bytes)
             builder.header("X-Izmir-Device", ring.deviceId).header("X-Izmir-Time", time).header("X-Izmir-Nonce", nonce)
                 .header("X-Izmir-Signature", IzmirCrypto.b64e(ring.device.sign(text.toByteArray())))
+            if (ring.pq) builder.header("X-Izmir-Signature-PQ", IzmirCrypto.b64e(ring.device.signPq(text.toByteArray())))
         }
         http.newCall(builder.build()).execute().use { resp ->
             val out = resp.body.bytes()
             if (ring == null) return resp.code to out
             val signature = resp.header("X-Izmir-Signature") ?: ""
-            // An Izmir from before signed health checks answers health unsigned: accepted for health only.
-            if (signature.isEmpty() && url.encodedPath == "/v1/health" && resp.code == 200) return resp.code to out
-            if (!IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, resp.code, out), signature)) {
-                throw IOException("The answer was not signed by your Izmir (HTTP ${resp.code}). Check the address.")
+            val serverDsa = ring.serverDsa
+            if (serverDsa != null) {
+                // Post-quantum pairing: the answer must carry both of Izmir's signatures over the izmir/v2 string.
+                val answer = IzmirCrypto.pqResponseString(nonce, resp.code, out)
+                val pqSignature = resp.header("X-Izmir-Signature-PQ") ?: ""
+                if (!IzmirCrypto.ecdsaOk(ring.serverKey, answer, signature) || pqSignature.isEmpty() ||
+                    !PostQuantum.dsaOk(serverDsa, answer.toByteArray(), IzmirCrypto.b64d(pqSignature))) {
+                    throw IOException("The answer did not carry both signatures of your Izmir (HTTP ${resp.code}). " +
+                        "Check the address.")
+                }
+            } else {
+                // An Izmir from before signed health checks answers health unsigned: accepted for health only.
+                if (signature.isEmpty() && url.encodedPath == "/v1/health" && resp.code == 200) return resp.code to out
+                if (!IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, resp.code, out), signature)) {
+                    throw IOException("The answer was not signed by your Izmir (HTTP ${resp.code}). Check the address.")
+                }
             }
             if (resp.code == 401 && retry) {
                 val serverTime = runCatching {
@@ -192,7 +215,10 @@ class IzmirApi(
      * Health check; returns (round trip in ms, compatibility). Throws when the address is not an Izmir server
      * or when this app and that Izmir cannot talk (the message says which one to update).
      */
-    suspend fun health(): Pair<Long, Compat> {
+    suspend fun health(): Pair<Long, Compat> = healthInfo().let { it.ms to it.compat }
+
+    /** [health], with whether this Izmir pairs capable phones in post-quantum mode. */
+    suspend fun healthInfo(): HealthResult {
         val start = System.nanoTime()
         val h = runCatching { json.decodeFromString<Health>(call("GET", "/v1/health")) }
             .getOrElse { e ->
@@ -203,20 +229,34 @@ class IzmirApi(
         if (h.server != "izmir") throw IOException("Not an Izmir server at this address.")
         val compat = Compat.of(h.protocol)
         if (compat.blocking) throw IOException(compat.notice)
-        return (System.nanoTime() - start) / 1_000_000 to compat
+        return HealthResult((System.nanoTime() - start) / 1_000_000, compat, h.postQuantum)
     }
 
     /**
      * Pairing handshake with the code and server key from a pairing QR and this phone's new [device] keys; [psk]: the
-     * passphrase key when the QR asks for a passphrase.
+     * passphrase key when the QR asks for a passphrase. [caps]: what this phone supports ([IzmirCrypto.capabilities]),
+     * listed inside the sealed request.
+     *
+     * Post-quantum when the QR carries a key fingerprint and [device] has post-quantum keys (Android 17 or newer):
+     * Izmir's two post-quantum keys are downloaded and must hash to that fingerprint; if not, pairing stops here and
+     * no pairing request is sent.
      */
     suspend fun pair(pairing: IzmirCrypto.PairingText, deviceName: String, device: DeviceKeys,
-                     psk: ByteArray = ByteArray(0)): PairResult {
-        val hs = IzmirCrypto.Handshake(pairing, psk = psk)
-        val req = hs.request(deviceName, device).toString().toRequestBody(jsonType)
+                     psk: ByteArray = ByteArray(0), caps: List<String> = emptyList()): PairResult {
+        val fingerprint = pairing.pqFingerprint?.takeIf { device.pq }
+        val pq = fingerprint?.let {
+            val keys = json.parseToJsonElement(call("GET", "/v1/pq-keys")).jsonObject
+            try {
+                IzmirCrypto.checkedPqKeys(keys, it)
+            } catch (e: CryptoException) {
+                throw IOException(e.message)
+            }
+        }
+        val hs = IzmirCrypto.Handshake(pairing, psk = psk, pq = pq)
+        val req = hs.request(deviceName, device, caps = caps).toString().toRequestBody(jsonType)
         val answer = json.parseToJsonElement(call("POST", "/v1/pair", req)).jsonObject
         val ring = try {
-            Keyring.fromPairing(hs.finish(answer), device, pairing.serverKey)
+            Keyring.fromPairing(hs.finish(answer), device, pairing.serverKey, pq?.dsa)
         } catch (e: CryptoException) {
             throw java.io.IOException("This server's answer could not be verified. Is the address right?")
         }

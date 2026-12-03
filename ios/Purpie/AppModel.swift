@@ -45,6 +45,17 @@ struct ServerUi: Equatable, Identifiable {
     var unauthorized = false // the server refused this device (revoked): pair again
     var notice: String? = nil // a warning that keeps it working (e.g. update the app soon)
     var profiles: [ProfileUi] = [] // profiles that run Izmir
+    var postQuantum = false // this pairing is post-quantum
+    var pqOffered = false // this Hermes pairs in post-quantum mode (from its health answer)
+
+    /// The Settings line about post-quantum pairing; [supported]: this system can pair that way (iOS 26 or newer).
+    func postQuantumLine(supported: Bool) -> String {
+        if postQuantum { return "Post-quantum pairing: ML-KEM-1024 and ML-DSA-87, next to P-256." }
+        let base = "Not post-quantum: this pairing uses P-256. "
+        if !supported { return base + "This device does not support post-quantum pairing (it needs iOS 26 or newer)." }
+        if pqOffered { return base + "Tap Pair again to get post-quantum: this device and this Hermes support it." }
+        return base + "This Hermes does not support post-quantum pairing (`hermes izmir status` on the Hermes machine says why)."
+    }
 
     /// One profile by id.
     func profile(_ id: String) -> ProfileUi? { profiles.first { $0.id == id } }
@@ -189,7 +200,15 @@ final class AppModel {
     }
 
     /// Stored server → UI row.
-    private func toUi(_ s: SavedServer) -> ServerUi { ServerUi(id: s.id, name: s.name, url: s.url) }
+    private func toUi(_ s: SavedServer) -> ServerUi {
+        ServerUi(id: s.id, name: s.name, url: s.url, postQuantum: s.postQuantum ?? false)
+    }
+
+    /// True when this device pairs in post-quantum mode: iOS 26 or newer (a UI test can act as an older system).
+    static var pqSupported: Bool { IzmirCrypto.pqSupported && !TestHooks.oldSystem }
+
+    /// The capabilities this device lists when pairing (none when a UI test acts as an older system).
+    static var capabilities: [String] { pqSupported ? IzmirCrypto.pqCaps : [] }
 
     /// Update one server's UI row.
     private func updateServer(_ id: String, _ change: (inout ServerUi) -> Void) {
@@ -558,11 +577,13 @@ final class AppModel {
             defer { session.close() }
             let token = pairing.salt != nil ? IzmirCrypto.apiToken(psk) : nil // lets this device in before pairing
             _ = try await IzmirApi(clean, http: session, token: token).health()
-            let device = try EnclaveDeviceKeys.create("purpie-" + UUID().uuidString) // new hardware-held keys
+            // Post-quantum when Izmir offers it (a fingerprint in the QR) and this system has the algorithms.
+            let postQuantum = pairing.pqFingerprint != nil && Self.pqSupported
+            let device = try EnclaveDeviceKeys.create("purpie-" + UUID().uuidString, postQuantum: postQuantum) // new hardware-held keys
             let paired: PairResult
             do {
-                paired = try await IzmirApi(clean, http: session, token: token).pair(pairing, deviceName: UIDevice.current.model,
-                                                                                    device: device, psk: psk)
+                paired = try await IzmirApi(clean, http: session, token: token).pair(
+                    pairing, deviceName: UIDevice.current.model, device: device, psk: psk, caps: Self.capabilities)
             } catch {
                 device.delete()
                 throw error
@@ -571,7 +592,8 @@ final class AppModel {
             let typed = name.trimmingCharacters(in: .whitespaces)
             let label = !typed.isEmpty ? typed : (old?.name ?? URLComponents(string: clean)?.host ?? "Hermes")
             let server = SavedServer(id: old?.id ?? UUID().uuidString, name: label, url: clean, deviceId: paired.deviceId,
-                                     sealedKeys: try Secrets.seal(paired.keyring.toJSON()), tlsPin: IzmirCrypto.b64e(pairing.tlsPin))
+                                     sealedKeys: try Secrets.seal(paired.keyring.toJSON()), tlsPin: IzmirCrypto.b64e(pairing.tlsPin),
+                                     postQuantum: paired.keyring.pq)
             if let old {
                 self.stopServer(old.id)
                 self.deleteDeviceKeys(old)
@@ -584,6 +606,7 @@ final class AppModel {
             let profiles = (try? await api.profiles()) ?? []
             var row = self.toUi(server)
             row.online = true
+            row.pqOffered = pairing.pqFingerprint != nil
             row.profiles = profiles.map { ProfileUi(id: $0.id, name: $0.name, voice: $0.voice) }
             self.servers = self.servers.filter { $0.id != server.id } + [row]
             self.selectServer(server.id)
@@ -945,9 +968,12 @@ final class AppModel {
         while !Task.isCancelled {
             guard let api = apis[serverId] else { return }
             do {
-                let (_, compat) = try await api.health() // throws when this app and that Izmir cannot talk
+                let health = try await api.healthInfo() // throws when this app and that Izmir cannot talk
                 applyProfiles(serverId, try await api.profiles())
-                updateServer(serverId) { $0.online = true; $0.problem = nil; $0.unauthorized = false; $0.notice = compat.notice }
+                updateServer(serverId) {
+                    $0.online = true; $0.problem = nil; $0.unauthorized = false; $0.notice = health.compat.notice
+                    $0.pqOffered = health.postQuantum
+                }
                 failures = 0
                 try? await Task.sleep(for: .seconds(60))
             } catch {

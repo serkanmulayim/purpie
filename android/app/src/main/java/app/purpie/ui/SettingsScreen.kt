@@ -162,7 +162,13 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             Note(parsed.fold(
                 onSuccess = { p ->
                     (if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below.") +
-                        if (p.salt != null) " Needs the passphrase (section 3)." else ""
+                        (if (p.salt != null) " Needs the passphrase (section 3)." else "") +
+                        // Izmir pairs in post-quantum mode with phones that support it: say which way this phone will pair.
+                        when {
+                            p.pqFingerprint == null -> ""
+                            android.os.Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK -> " Pairs in post-quantum mode."
+                            else -> " Not post-quantum: this phone pairs with P-256 (it does not support post-quantum pairing, which needs Android 17 or newer)."
+                        }
                 },
                 onFailure = { e -> "✗ ${e.message}" }))
         }
@@ -288,6 +294,7 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
         HorizontalDivider(Modifier.padding(top = 16.dp))
         Section("This phone")
         Note(if (server.online) "Online." else (server.problem ?: "Connecting…"))
+        Note(server.postQuantumLine(android.os.Build.VERSION.SDK_INT))
         Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none running Izmir" } +
             ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
         Note("To lock this phone out from the Hermes side: hermes izmir devices, then hermes izmir revoke <id>.")

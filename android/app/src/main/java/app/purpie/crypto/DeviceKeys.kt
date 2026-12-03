@@ -11,7 +11,11 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.KeyAgreement
 
-/** This phone's two keys for one paired Hermes: KEKs are locked to the first, every call is signed with the second. */
+/**
+ * This phone's keys for one paired Hermes: KEKs are locked to the key-agreement key, every call is signed with the
+ * signing key. A post-quantum pairing has two more: an ML-KEM-1024 key (KEKs are locked to both key-agreement
+ * keys) and an ML-DSA-87 key (every call carries both signatures).
+ */
 interface DeviceKeys {
     /** Name of the keys in the key store (saved with the server). */
     val alias: String
@@ -28,6 +32,30 @@ interface DeviceKeys {
     /** DER ECDSA-P256-SHA256 signature of [data] with the signing key. */
     fun sign(data: ByteArray): ByteArray
 
+    /** Public ML-KEM-1024 key (1568 bytes, sent at pairing); null for a P-256 pairing. */
+    val kemPublic: ByteArray? get() = null
+
+    /** Public ML-DSA-87 key (2592 bytes, sent at pairing); null for a P-256 pairing. */
+    val dsaPublic: ByteArray? get() = null
+
+    /** The ML-KEM private key as its seed, to be saved sealed with the keyring ([app.purpie.data.Secrets]); or null. */
+    val kemSeed: ByteArray? get() = null
+
+    /**
+     * The ML-DSA private key as its seed when the Keystore could not make one (see [KeystoreDeviceKeys.create]), to
+     * be saved sealed with the keyring; null when the key is in the Keystore, or for a P-256 pairing.
+     */
+    val dsaSeed: ByteArray? get() = null
+
+    /** True for the keys of a post-quantum pairing. */
+    val pq: Boolean get() = kemPublic != null
+
+    /** The secret inside an ML-KEM ciphertext from Izmir (post-quantum pairings only). */
+    fun decapsulate(ciphertext: ByteArray): ByteArray = throw CryptoException("not a post-quantum pairing")
+
+    /** ML-DSA-87 signature of [data] with the post-quantum signing key (post-quantum pairings only). */
+    fun signPq(data: ByteArray): ByteArray = throw CryptoException("not a post-quantum pairing")
+
     /** Delete the keys (the server is forgotten). */
     fun delete()
 }
@@ -37,27 +65,53 @@ interface DeviceKeys {
  * Key agreement in the Keystore needs Android 12 (API 31), the app's minimum.
  */
 class KeystoreDeviceKeys private constructor(
-    override val alias: String, // base name; the two keys are "<alias>.agree" and "<alias>.sign"
+    override val alias: String, // base name; the keys are "<alias>.agree", "<alias>.sign" and "<alias>.dsa"
     private val agreeKey: KeyPair, // key agreement (private half inside the Keystore)
     private val signKey: KeyPair, // signing (private half inside the Keystore)
+    private val dsaKey: KeyPair? = null, // post-quantum: ML-DSA-87 signing (private half inside the Keystore)
+    override val kemSeed: ByteArray? = null, // post-quantum: ML-KEM-1024 key (software; saved sealed with the keyring)
+    override val dsaSeed: ByteArray? = null, // post-quantum, Keystore without ML-DSA: that key in software, saved like kemSeed
 ) : DeviceKeys {
     companion object {
         private const val STORE = "AndroidKeyStore" // the Keystore provider
+        private const val ML_DSA = "ML-DSA-87" // Keystore algorithm name, from Android 17 (API 37)
 
-        /** New keys under [alias]. */
-        fun create(alias: String): KeystoreDeviceKeys =
-            KeystoreDeviceKeys(alias, generate("$alias.agree", KeyProperties.PURPOSE_AGREE_KEY),
-                generate("$alias.sign", KeyProperties.PURPOSE_SIGN))
+        /**
+         * New keys under [alias]. With [postQuantum] (Android 17 or newer) also an ML-DSA-87 key in the Keystore
+         * and an ML-KEM-1024 key in software: Android has no ML-KEM, so that key is sealed with the keyring by the
+         * Keystore's AES key. The ML-DSA key is handled the same way when this phone's Keystore cannot make one:
+         * the API is in Android 17, but the hardware behind it must support ML-DSA too (KeyMint version 5).
+         */
+        fun create(alias: String, postQuantum: Boolean = false): KeystoreDeviceKeys {
+            val agree = generate("$alias.agree", KeyProperties.PURPOSE_AGREE_KEY)
+            val sign = generate("$alias.sign", KeyProperties.PURPOSE_SIGN)
+            if (!postQuantum) return KeystoreDeviceKeys(alias, agree, sign)
+            val dsa = runCatching { generateDsa("$alias.dsa") }.getOrNull()
+            return KeystoreDeviceKeys(alias, agree, sign, dsa, PostQuantum.newKemSeed(),
+                if (dsa == null) PostQuantum.newDsaSeed() else null)
+        }
 
-        /** The keys saved under [alias], or null when they are gone (e.g. the app's data was cleared). */
-        fun load(alias: String): KeystoreDeviceKeys? {
+        /**
+         * The keys saved under [alias], or null when they are gone (e.g. the app's data was cleared). [kemSeed]:
+         * the saved ML-KEM key of a post-quantum pairing; its ML-DSA key must then be in the Keystore too, unless it
+         * was saved as [dsaSeed].
+         */
+        fun load(alias: String, kemSeed: ByteArray? = null, dsaSeed: ByteArray? = null): KeystoreDeviceKeys? {
             val store = KeyStore.getInstance(STORE).apply { load(null) }
             fun pair(name: String): KeyPair? {
                 val private = store.getKey(name, null) as? PrivateKey ?: return null
                 return KeyPair(store.getCertificate(name).publicKey, private)
             }
-            return KeystoreDeviceKeys(alias, pair("$alias.agree") ?: return null, pair("$alias.sign") ?: return null)
+            val dsa = if (kemSeed != null && dsaSeed == null) pair("$alias.dsa") ?: return null else null
+            return KeystoreDeviceKeys(alias, pair("$alias.agree") ?: return null, pair("$alias.sign") ?: return null,
+                dsa, kemSeed, dsaSeed)
         }
+
+        /** One ML-DSA-87 signing key pair in the Keystore (Android 17 or newer). */
+        private fun generateDsa(name: String): KeyPair =
+            KeyPairGenerator.getInstance(ML_DSA, STORE).apply {
+                initialize(KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN).build())
+            }.generateKeyPair()
 
         /** One P-256 key pair in the Keystore for [purpose]. */
         private fun generate(name: String, purpose: Int): KeyPair =
@@ -78,10 +132,30 @@ class KeystoreDeviceKeys private constructor(
     override fun sign(data: ByteArray): ByteArray =
         Signature.getInstance("SHA256withECDSA").apply { initSign(signKey.private); update(data) }.sign()
 
+    override val kemPublic: ByteArray? get() = kemSeed?.let(PostQuantum::kemPublic)
+
+    // The Keystore gives the public key as X.509 SubjectPublicKeyInfo; the raw ML-DSA-87 key is its last 2592 bytes.
+    override val dsaPublic: ByteArray? get() = dsaSeed?.let(PostQuantum::dsaPublic) ?: dsaKey?.public?.encoded?.let {
+        it.copyOfRange(it.size - PostQuantum.DSA_PUBLIC_BYTES, it.size)
+    }
+
+    /** True when the ML-DSA key of this post-quantum pairing is inside the Keystore (not a sealed software key). */
+    val dsaInKeystore: Boolean get() = dsaKey != null
+
+    override fun decapsulate(ciphertext: ByteArray): ByteArray =
+        PostQuantum.decapsulate(kemSeed ?: throw CryptoException("not a post-quantum pairing"), ciphertext)
+
+    override fun signPq(data: ByteArray): ByteArray {
+        dsaSeed?.let { return PostQuantum.dsaSign(it, data) }
+        val key = dsaKey ?: throw CryptoException("not a post-quantum pairing")
+        return Signature.getInstance(ML_DSA).apply { initSign(key.private); update(data) }.sign()
+    }
+
     override fun delete() {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
         runCatching { store.deleteEntry("$alias.agree") }
         runCatching { store.deleteEntry("$alias.sign") }
+        runCatching { store.deleteEntry("$alias.dsa") }
     }
 }
 
@@ -90,7 +164,21 @@ class SoftwareDeviceKeys(
     override val alias: String = "test", // unused name
     private val agreeKey: KeyPair = IzmirCrypto.newEcKey(), // key agreement
     private val signKey: KeyPair = IzmirCrypto.newEcKey(), // signing
+    override val kemSeed: ByteArray? = null, // post-quantum: the ML-KEM-1024 key as its seed
+    override val dsaSeed: ByteArray? = null, // post-quantum: the ML-DSA-87 key as its seed
 ) : DeviceKeys {
+    companion object {
+        /** In-memory keys of a post-quantum pairing. */
+        fun postQuantum(alias: String = "test"): SoftwareDeviceKeys = SoftwareDeviceKeys(alias,
+            kemSeed = PostQuantum.newKemSeed(), dsaSeed = PostQuantum.newDsaSeed())
+    }
+
+    override val kemPublic: ByteArray? get() = kemSeed?.let(PostQuantum::kemPublic)
+    override val dsaPublic: ByteArray? get() = dsaSeed?.let(PostQuantum::dsaPublic)
+    override fun decapsulate(ciphertext: ByteArray): ByteArray =
+        PostQuantum.decapsulate(kemSeed ?: throw CryptoException("not a post-quantum pairing"), ciphertext)
+    override fun signPq(data: ByteArray): ByteArray =
+        PostQuantum.dsaSign(dsaSeed ?: throw CryptoException("not a post-quantum pairing"), data)
     override val agreePublic: ByteArray get() = IzmirCrypto.publicBytes(agreeKey.public)
     override val signPublic: ByteArray get() = IzmirCrypto.publicBytes(signKey.public)
     override fun agree(peer: PublicKey): ByteArray = IzmirCrypto.ecdh(agreeKey.private, peer)

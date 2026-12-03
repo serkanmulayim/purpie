@@ -1,4 +1,4 @@
-# Runs Purpie Android's unit tests (crypto vectors, signing, pinning, sync, addresses) on every push and pull request
+# Runs Purpie Android's unit tests (crypto vectors in both pairing modes, signing, pinning, sync, addresses) on every push and pull request
 # that changes android/ or shared/ (ios/ has its own workflow).
 name: Android Tests
 

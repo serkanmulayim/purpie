@@ -8,6 +8,7 @@
 - [4. Troubleshooting](#4-troubleshooting)
 - [5. Automated tests](#5-automated-tests)
 - [6. iPhone and iPad](#6-iphone-and-ipad)
+- [7. Post-quantum pairing](#7-post-quantum-pairing)
 
 Izmir must be set up on the Hermes machine first ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md)).
 
@@ -32,6 +33,7 @@ from outside an app store until that protection is turned off. The phone reaches
 ## 3. What to try
 
 - Pair by QR; Home shows the profiles.
+- Post-quantum pairing, on each kind of device: [section 7](#7-post-quantum-pairing).
 - Send text and a `/command`: Sending → Sent → Delivered, then the typing line.
 - **ⓘ** under a reply for its statistics; attach a file with 📎 or take a photo with 📷 (left of the message box); 😊 opens emojis (Back closes them); tap a file to open it; long-press it for **Save to…** and **Share…**.
 - Long-press a chat to rename or delete it. Long-press a profile to rename it or remove it from the app: both are
@@ -56,6 +58,9 @@ from outside an app store until that protection is turned off. The phone reaches
 | "Wrong passphrase, or an old code" | Type the pairing passphrase again (section 3), or show a new QR: wrong tries use up the code |
 | "This is not the Izmir you paired with" | The certificate at that address differs from the QR's: check the address, or pair again |
 | "Pair again" on Home | The device was revoked |
+| "This pairing code needs a newer app; update Purpie" | This Purpie is older than post-quantum pairing (0.0.1): update it |
+| "This Izmir's post-quantum keys do not match the pairing code" | Something else answers at that address: check the address and show a new QR. Nothing was sent |
+| "This phone supports post-quantum pairing, but the pairing code it used had no post-quantum part" | The code lost its end on the way (e.g. cut off when pasted): show a new QR |
 | "The answer was not signed by your Izmir" | Something else answers at that address, or the Izmir was reset: check the address, or pair again |
 | "🔒 This message could not be decrypted" | Changed on the way, or an unknown key: pair again if it repeats |
 | Grey dot | Hermes not reachable; the reason is shown on Home |
@@ -70,8 +75,9 @@ cd android && ./gradlew testDebugUnitTest
 
 The same tests run on GitHub for every push (the badge in the README).
 
-They cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`), signed
-requests and responses, certificate pinning, addresses, sync and statistics. After a protocol change in Izmir, copy
+They cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`) in both
+[pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, addresses, sync and
+statistics. After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file and over the iOS copy
 (`ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json`, which GitHub checks is identical) first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 
@@ -110,9 +116,46 @@ the app from nothing, so tests do not depend on each other:
 | Rename and delete a chat | long-press menu on the chat list |
 | Chats survive a restart, light palette is kept | storage on the device |
 | Forget the Hermes | back at Add a Hermes |
+| Post-quantum pairing | on iOS 26 or newer every test pairs in post-quantum mode; this one also checks the chat and the Settings line after an app restart |
+| Older system pairs with P-256 | the app acts as a system older than iOS 26: same kind of code, P-256 pairing, the notes on the pairing screen and in Settings |
 
-The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file
-(`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
+The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file,
+and can make the app act as an older system (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
 both kinds of tests for every change under `ios/` or `shared/` (`.github/workflows/ios.yml`) and keeps the screenshots.
+
+## 7. Post-quantum pairing
+
+Izmir offers two pairing modes from one QR ([the two modes](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)),
+with nothing to turn on. The app lists what it supports (from its system version) and gets the best mode.
+
+| # | Device | Expected |
+|---|---|---|
+| T1 | Android below 17 | pairs with P-256; the pairing screen and Settings say "Not post-quantum" |
+| T2 | Android 17 or newer | pairs in post-quantum mode; Settings says "Post-quantum pairing" |
+| T3 | iPhone or iPad below iOS 26 | pairs with P-256; the pairing screen and Settings say "Not post-quantum" |
+| T4 | iPhone or iPad on iOS 26 or newer | pairs in post-quantum mode; Settings says "Post-quantum pairing" |
+
+What to try on each:
+
+1. Paste or scan the code (the note under the pairing text says which mode will be used), pair, send and receive
+   a message, send and open a file, restart Hermes and chat again. Settings → the Hermes shows the mode.
+   `hermes izmir devices` shows `post-quantum` or `P-256` for the device.
+2. Two devices of different modes on one Hermes: both read and write the same chat, and open each other's files.
+3. A device paired with P-256 before (an older app version, or a Hermes that could not do post-quantum then): it
+   keeps working. On Android 17 and iOS 26 or newer, Settings says to tap **Pair again**; that moves the device
+   to post-quantum mode. Then `hermes izmir revoke <old id>` on the Hermes machine.
+4. A Hermes whose Python lacks the algorithms (`hermes izmir status` says so): every device pairs with P-256,
+   and Settings says that this Hermes does not support post-quantum pairing.
+5. Purpie 0.0.1 with a current Izmir: "This pairing code needs a newer app; update Purpie".
+
+Where the keys are: an emulator and the Simulator have no key hardware, so hardware-held keys are checked on a
+real phone. On Android 17 the ML-DSA key is in the Keystore only when the phone's key hardware supports ML-DSA;
+otherwise Settings says that the key is kept encrypted by the key store. An emulator below Android 17:
+`sdkmanager "system-images;android-36;google_apis;arm64-v8a"`, then an AVD from it.
+
+Refusals are covered by the automated tests (Izmir's suite and both apps' unit tests): a request of a
+post-quantum device with one signature, a response with one signature, a P-256 pairing from a phone that lists
+the post-quantum capabilities, a pairing request changed on the path, an answer made for another capability
+list, and downloaded keys that do not match the code.
 
 [← Docs index](../index.md)

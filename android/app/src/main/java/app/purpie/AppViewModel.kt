@@ -105,7 +105,22 @@ data class ServerUi(
     val unauthorized: Boolean = false, // the server refused this phone (revoked): pair again
     val notice: String? = null, // a warning that keeps it working (e.g. update the app soon)
     val profiles: List<ProfileUi> = emptyList(), // profiles that run Izmir
+    val postQuantum: Boolean = false, // this pairing is post-quantum
+    val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
+    val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
 ) {
+    /** The Settings line about post-quantum pairing; [sdk]: this phone's API level. */
+    fun postQuantumLine(sdk: Int): String = when {
+        postQuantum -> "Post-quantum pairing: ML-KEM-1024 and ML-DSA-87, next to P-256." + (if (pqSoftwareDsa)
+            " This phone's key store cannot hold an ML-DSA key, so that key is kept encrypted by the key store instead."
+            else "")
+        sdk < IzmirCrypto.PQ_MIN_SDK ->
+            "Not post-quantum: this pairing uses P-256. This phone does not support post-quantum pairing (it needs Android 17 or newer)."
+        pqOffered -> "Not post-quantum: this pairing uses P-256. Tap Pair again to get post-quantum: this phone and this Hermes support it."
+        else -> "Not post-quantum: this pairing uses P-256. This Hermes does not support post-quantum pairing " +
+            "(`hermes izmir status` on the Hermes machine says why)."
+    }
+
     /** One profile by id. */
     fun profile(id: String): ProfileUi? = profiles.firstOrNull { it.id == id }
 }
@@ -250,11 +265,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Delete a saved server's device keys from the Keystore (it is forgotten or paired again). */
     private fun deleteDeviceKeys(server: SavedServer) {
-        Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it, KeystoreDeviceKeys::load) }?.device?.delete()
+        Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it) { alias, kem, dsa -> KeystoreDeviceKeys.load(alias, kem, dsa) } }?.device?.delete()
     }
 
     /** Stored server → UI row. */
-    private fun SavedServer.toUi() = ServerUi(id, name, url)
+    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqSoftwareDsa = pqSoftwareDsa)
 
     /** Update one server's UI row. */
     private fun updateServer(id: String, change: (ServerUi) -> ServerUi) =
@@ -589,9 +604,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val client = IzmirApi.pinned(pairing.tlsPin) // trust only the certificate named in the QR
         val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
         IzmirApi(clean, http = client, token = token).health()
-        val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID()) // new hardware-held keys
+        // Post-quantum when Izmir offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
+        val postQuantum = pairing.pqFingerprint != null && Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK
+        val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID(), postQuantum) // new hardware-held keys
         val paired = try {
-            IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk)
+            IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
+                IzmirCrypto.capabilities(Build.VERSION.SDK_INT))
         } catch (e: Exception) {
             device.delete()
             throw e
@@ -599,7 +617,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val old = saved.firstOrNull { it.id == repairId }
         val label = name.trim().ifEmpty { old?.name ?: runCatching { URI(clean).host }.getOrNull() ?: "Hermes" }
         val server = SavedServer(old?.id ?: UUID.randomUUID().toString(), label, clean, paired.deviceId,
-            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin))
+            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null)
         if (old != null) {
             stopServer(old.id)
             deleteDeviceKeys(old)
@@ -610,7 +628,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val api = makeApi(server, clean) ?: throw IllegalStateException("Could not store the keys.")
         apis[server.id] = api
         val profiles = runCatching { api.profiles() }.getOrDefault(emptyList())
-        val row = server.toUi().copy(online = true, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice) })
+        val row = server.toUi().copy(online = true, pqOffered = pairing.pqFingerprint != null, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice) })
         _state.update { s -> s.copy(servers = s.servers.filterNot { it.id == server.id } + row) }
         selectServer(server.id)
         if (foreground) startSync(server.id)
@@ -960,9 +978,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         while (viewModelScope.isActive) {
             val api = apis[serverId] ?: return
             try {
-                val (_, compat) = api.health() // throws when this app and that Izmir cannot talk
+                val health = api.healthInfo() // throws when this app and that Izmir cannot talk
                 applyProfiles(serverId, api.profiles())
-                updateServer(serverId) { it.copy(online = true, problem = null, unauthorized = false, notice = compat.notice) }
+                updateServer(serverId) { it.copy(online = true, problem = null, unauthorized = false,
+                    notice = health.compat.notice, pqOffered = health.postQuantum) }
                 failures = 0
                 delay(60_000)
             } catch (e: CancellationException) {
