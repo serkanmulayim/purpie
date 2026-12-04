@@ -173,6 +173,10 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/p/default/files" && request.method == "POST" -> 200 to "{}"
             request.url.encodedPath == "/v1/p/default/conversations/c9" && request.method == "PATCH" -> 200 to "{}"
             request.url.encodedPath == "/v1/p/default/cards/m1/answer" -> 200 to cardAnswer()
+            request.url.encodedPath == "/v1/p/default" && request.method == "PATCH" ->
+                400 to """{"error":{"code":"bad_name","message":"name must be 1-40 characters."}}"""
+            request.url.encodedPath == "/v1/p/gone" ->
+                404 to """{"error":{"code":"not_found","message":"This profile cannot be renamed here."}}"""
             request.url.encodedPath == "/v1/p/work" && oldIzmir -> 404 to "404: Not Found"
             request.url.encodedPath == "/v1/p/work" && request.method == "PATCH" ->
                 200 to """{"profile":{"id":"work","name":"Office","voice":true}}"""
@@ -218,6 +222,11 @@ class IzmirApiTest {
         val last = runCatching { api.removeProfile("default") }.exceptionOrNull() as ApiException
         assertEquals(409, last.code)
         assertEquals("This is the only profile served.", last.message)
+        // Izmir's own reasons reach the person: a name it refuses, and a profile that is no longer served.
+        val long = runCatching { api.renameProfile("default", "x".repeat(41)) }.exceptionOrNull() as ApiException
+        assertEquals(400 to "name must be 1-40 characters.", long.code to long.message)
+        val gone = runCatching { api.renameProfile("gone", "Office") }.exceptionOrNull() as ApiException
+        assertEquals(404 to "This profile cannot be renamed here.", gone.code to gone.message)
         oldIzmir = true
         val old = runCatching { api.renameProfile("work", "Office") }.exceptionOrNull() as ApiException
         assertEquals(IzmirApi.OLD_IZMIR, old.message)

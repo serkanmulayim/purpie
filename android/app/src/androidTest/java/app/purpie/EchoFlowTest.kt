@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Build
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -177,6 +178,44 @@ class EchoFlowTest : EchoTestCase() {
         tap("Delete") // in the long-press menu
         tap("Delete") // in the question that follows
         waitGone(chatRow(renamed), 20, "the chat is deleted")
+    }
+
+    /**
+     * A profile can be renamed from Home (long-press): the name is saved on the Hermes machine without the spaces
+     * around it, Home shows it at once and after a restart of the app, and a blank name cannot be saved.
+     */
+    @Test
+    fun renameProfile() {
+        launch()
+        pairByHand()
+        wait(profileRow).performTouchInput { longClick() }
+        tap("Rename")
+        val before = typed(wait(hasSetTextAction(), 5)) // the name until now, put back at the end
+        assertTrue(before.isNotBlank())
+        wait(hasSetTextAction(), 5).performTextReplacement("   ")
+        compose.onNode(hasText("Save") and hasClickAction()).assertIsNotEnabled()
+        val renamed = unique("Office")
+        wait(hasSetTextAction(), 5).performTextReplacement("  $renamed ")
+        tap("Save")
+        wait(hasText(renamed), 20, "Home shows the new name")
+        relaunch()
+        waitForHome()
+        wait(hasText(renamed), 20, "the new name is kept after a restart")
+        // A long name is cut at 40 characters, the longest Izmir accepts.
+        wait(profileRow).performTouchInput { longClick() }
+        tap("Rename")
+        assertEquals(renamed, typed(wait(hasSetTextAction(), 5)))
+        wait(hasSetTextAction(), 5).performTextReplacement("")
+        wait(hasSetTextAction(), 5).performTextInput("x".repeat(45))
+        assertEquals(40, typed(wait(hasSetTextAction(), 5)).length)
+        tap("Cancel")
+        waitForText(renamed)
+        // The old name again (the other tests use the same gateway).
+        wait(profileRow).performTouchInput { longClick() }
+        tap("Rename")
+        wait(hasSetTextAction(), 5).performTextReplacement(before)
+        tap("Save")
+        wait(hasText(before), 20, "Home shows the old name again")
     }
 
     /** Chats are kept on the phone: after a restart of the app the chat is there. */

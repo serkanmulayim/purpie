@@ -147,6 +147,40 @@ final class EchoFlowTests: EchoTestCase {
         snap("deleted")
     }
 
+    /// A profile can be renamed from Home (long-press): the name is saved on the Hermes machine without the spaces
+    /// around it, Home shows it at once and after a restart of the app, and a blank name is not saved.
+    func testRenameProfile() {
+        launchFresh()
+        pairByHand()
+        let row = app.buttons["profile-default"]
+        /// Open the rename question and replace the name in its field with [text]; returns the name it showed.
+        func typeName(_ text: String) -> String {
+            row.press(forDuration: 1.2)
+            wait(app.buttons["Rename"], 5).tap()
+            let field = wait(app.alerts.textFields.firstMatch, 5)
+            let shown = field.value as? String ?? ""
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: shown.count + 2) + text)
+            return shown
+        }
+        let before = typeName("   ") // the name until now, put back at the end
+        XCTAssertFalse(before.isEmpty)
+        app.alerts.buttons["Save"].tap()
+        waitForText("Enter a name for the profile")
+        XCTAssertTrue(row.label.contains(before), "a blank name is not saved")
+        let renamed = unique("Office")
+        XCTAssertEqual(typeName("  \(renamed) "), before)
+        app.alerts.buttons["Save"].tap()
+        waitForText(renamed)
+        snap("profile-renamed")
+        relaunch()
+        waitForHome()
+        waitForText(renamed)
+        // The old name again (the other tests use the same gateway).
+        XCTAssertEqual(typeName(before), renamed)
+        app.alerts.buttons["Save"].tap()
+        waitForText(before)
+    }
+
     /// Chats are kept on the device: after a restart the chat is there at once.
     func testChatsSurviveRestart() {
         launchFresh()

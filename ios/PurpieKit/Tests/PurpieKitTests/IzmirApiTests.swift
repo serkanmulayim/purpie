@@ -120,6 +120,10 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/p/default/files" where request.httpMethod == "POST": (code, answer) = (200, "{}")
         case "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH": (code, answer) = (200, "{}")
         case "/v1/p/default/cards/m1/answer": (code, answer) = (200, try cardAnswer())
+        case "/v1/p/default" where request.httpMethod == "PATCH":
+            (code, answer) = (400, #"{"error":{"code":"bad_name","message":"name must be 1-40 characters."}}"#)
+        case "/v1/p/gone":
+            (code, answer) = (404, #"{"error":{"code":"not_found","message":"This profile cannot be renamed here."}}"#)
         case "/v1/p/work" where oldIzmir: (code, answer) = (404, "404: Not Found")
         case "/v1/p/work" where request.httpMethod == "PATCH":
             (code, answer) = (200, #"{"profile":{"id":"work","name":"Office","voice":true}}"#)
@@ -158,6 +162,13 @@ struct IzmirApiTests {
         #expect(server.seen.last?.httpMethod == "DELETE" && server.seen.last?.url?.path == "/v1/p/work")
         await #expect { try await api.removeProfile(profile: "default") } throws: { e in
             (e as? ApiError)?.code == 409 && (e as? ApiError)?.message == "This is the only profile served."
+        }
+        // Izmir's own reasons reach the person: a name it refuses, and a profile that is no longer served.
+        await #expect { try await api.renameProfile(profile: "default", name: String(repeating: "x", count: 41)) } throws: { e in
+            (e as? ApiError)?.code == 400 && (e as? ApiError)?.message == "name must be 1-40 characters."
+        }
+        await #expect { try await api.renameProfile(profile: "gone", name: "Office") } throws: { e in
+            (e as? ApiError)?.code == 404 && (e as? ApiError)?.message == "This profile cannot be renamed here."
         }
         server.oldIzmir = true
         await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in

@@ -131,6 +131,7 @@ the app from nothing, so tests do not depend on each other:
 | Message bar | emoji panel, send replaces the mic, the grayed-out mic explains why |
 | Restart | Izmir restarted by the test: "✓ Back online" in the chat, then chatting goes on |
 | Rename and delete a chat | long-press menu on the chat list |
+| Rename a profile | long-press on Home: the new name at once and after an app restart; a blank name is not saved |
 | Chats survive a restart, light palette is kept | storage on the device |
 | Forget the Hermes | back at Add a Hermes |
 | Post-quantum pairing | on iOS 26 or newer every test pairs in post-quantum mode; this one also checks the chat and the Settings line after an app restart |
