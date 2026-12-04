@@ -37,7 +37,10 @@ class Keyring(
      * A post-quantum pairing needs {pq: {ct}} too (an answer without it is refused) and unlocks with both secrets.
      */
     fun take(answer: JsonObject) {
-        val epk = IzmirCrypto.loadPublic(IzmirCrypto.b64d(answer["epk"]!!.jsonPrimitive.content))
+        /** A text field of the answer or of one of its keys; an answer without it is refused. */
+        fun JsonObject.text(field: String): String = (this[field] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            ?: throw CryptoException("keys answer without $field")
+        val epk = IzmirCrypto.loadPublic(IzmirCrypto.b64d(answer.text("epk")))
         val shared = device.agree(epk)
         val wrap = if (pq) {
             val ct = (answer["pq"] as? JsonObject)?.get("ct")?.jsonPrimitive?.content
@@ -47,14 +50,17 @@ class Keyring(
             IzmirCrypto.kekWrapKey(shared)
         }
         val next = keks.toMutableMap()
-        for (item in answer["keys"]!!.jsonArray) {
-            val o = item.jsonObject
-            val id = o["id"]!!.jsonPrimitive.content
-            next[id] = IzmirCrypto.unseal(wrap, IzmirCrypto.b64d(o["key"]!!.jsonPrimitive.content),
+        val items = answer["keys"] as? kotlinx.serialization.json.JsonArray ?: throw CryptoException("keys answer without keys")
+        for (item in items) {
+            val o = item as? JsonObject ?: throw CryptoException("keys answer with a key that is not an object")
+            val id = o.text("id")
+            next[id] = IzmirCrypto.unseal(wrap, IzmirCrypto.b64d(o.text("key")),
                 if (pq) IzmirCrypto.pqDeviceKekAad(id, deviceId) else IzmirCrypto.deviceKekAad(id, deviceId))
         }
+        // Nothing is kept from an answer that is refused: the ring changes only after every part was checked.
+        val newCurrent = answer.text("current")
         keks = next
-        current = answer["current"]!!.jsonPrimitive.content
+        current = newCurrent
     }
 
     /**
