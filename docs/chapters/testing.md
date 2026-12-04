@@ -89,7 +89,9 @@ checked on a real phone.
 
 The unit tests cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`) in both
 [pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, addresses, sync and
-statistics. After a protocol change in Izmir, copy
+statistics. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
+texts); Izmir and both apps run that same list. Key delivery, key rotation, pairing again and saving the keys are
+tested per app in both pairing modes (`KeyringTest.kt`, `KeyringTests.swift`). After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file and over the iOS copy
 (`ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json`, which GitHub checks is identical) first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 

@@ -115,6 +115,636 @@
     "response_string": "izmir/v1|resp|0tPU1dbX2Nna29zd3t_g4Q|200|Bp-GI8FvL2g2tN88zXF6wC3X04OXTEY-GvE5Y6j2Ats",
     "response_signature": "MEYCIQDqOFJVsc-fY4RBiq8Ig5LpxIkahnCXKs0sauE8wQAefQIhANw4KNOomU-LzeTchHQ8CKxFe4rGJxWVqdRHst5HdGse"
   },
+  "refused": {
+    "unseal": [
+      {
+        "name": "a ciphertext byte changed",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6465666768696a6b6c6d6e6f093a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739c0",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "a tag byte changed",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6465666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739c1",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "an IV byte changed",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6565666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739c0",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "another key",
+        "key": "02030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021",
+        "blob": "6465666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739c0",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "other additional data",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6465666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739c0",
+        "aad": "izmir/v1|other"
+      },
+      {
+        "name": "the last byte cut off",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6465666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d0a5d27538a22b34c0a1739",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "shorter than an IV and a tag",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "6465666768696a6b6c6d6e6f083a1f20fea2d503953edd944ce75d",
+        "aad": "izmir/v1|test"
+      },
+      {
+        "name": "empty",
+        "key": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "blob": "",
+        "aad": "izmir/v1|test"
+      }
+    ],
+    "envelope": [
+      {
+        "name": "opened in another conversation",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0002",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "opened as another message",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000002",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "opened as the agent's message",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "agent",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "opened as another type",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "card",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "named after another key id of the same key",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233",
+          "8899aabbccddeeff": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "8899aabbccddeeff",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "another key under the same id",
+        "keks": {
+          "0011223344556677": "15161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "no key with that id",
+        "keks": {},
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "the wrapped key changed",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpW52qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "the ciphertext changed",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzjpqtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "the wrapped key and the ciphertext swapped",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw",
+          "ct": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq"
+        }
+      },
+      {
+        "name": "the title's wrapped key",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "MjM0NTY3ODk6Ozw98wNeVj-gyl9YKooVOI3F4qEi9Ry_mNW5g1q7lpS1hpXEFfQOHUlj8HM6L55dYXz1",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "without the wrapped key",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "without the ciphertext",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq"
+        }
+      },
+      {
+        "name": "without the key id",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "another version",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 2,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "without a version",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "the wrapped key is not base64",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "***",
+          "ct": "KCkqKywtLi8wMTIzj5qtdyO5k9LXlTaOY03ExssdwVZ_69ukfs5HlmhzxGzS23Wn8aoFjH7oFw"
+        }
+      },
+      {
+        "name": "the ciphertext is empty",
+        "keks": {
+          "0011223344556677": "1415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233"
+        },
+        "conversation_id": "conv-0001",
+        "message_id": "msg-00000001",
+        "sender": "user",
+        "type": "text",
+        "envelope": {
+          "v": 1,
+          "kek": "0011223344556677",
+          "dek": "Hh8gISIjJCUmJygpWp2qjjhW3hFOJjih7KWmSwb0psQba_Q8xXWkyqtFB6NXdymIVFj8lNZ0qxFZaYsq",
+          "ct": ""
+        }
+      }
+    ],
+    "file": [
+      {
+        "name": "the two chunks swapped",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            65564,
+            65692
+          ],
+          [
+            0,
+            65564
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "only the first chunk",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65564
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "only the last chunk",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            65564,
+            65692
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "the last byte cut off",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65691
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "the first chunk twice",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65564
+          ],
+          [
+            0,
+            65564
+          ],
+          [
+            65564,
+            65692
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "the last chunk twice",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65692
+          ],
+          [
+            65564,
+            65692
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "a byte of the first chunk changed",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65692
+          ]
+        ],
+        "flip": 100
+      },
+      {
+        "name": "a byte of the last chunk changed",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65692
+          ]
+        ],
+        "flip": 65691
+      },
+      {
+        "name": "another file id",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0002",
+        "parts": [
+          [
+            0,
+            65692
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "another key",
+        "key": "5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a",
+        "file_id": "file-0001",
+        "parts": [
+          [
+            0,
+            65692
+          ]
+        ],
+        "flip": null
+      },
+      {
+        "name": "empty",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "parts": [],
+        "flip": null
+      },
+      {
+        "name": "one chunk sealed as not the last one",
+        "key": "5a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+        "file_id": "file-0001",
+        "blob": "oKGio6Slpqeoqaqr03uW4nrQ0UAnvq_FAKi6Gj6sMQ"
+      }
+    ],
+    "pairing_text": [
+      {
+        "name": "empty",
+        "text": ""
+      },
+      {
+        "name": "the prefix alone",
+        "text": "izmir1."
+      },
+      {
+        "name": "another prefix",
+        "text": "izmir2.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc"
+      },
+      {
+        "name": "not base64",
+        "text": "izmir1.***"
+      },
+      {
+        "name": "one byte",
+        "text": "izmir1.EQ"
+      },
+      {
+        "name": "cut in half",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaA"
+      },
+      {
+        "name": "the last byte cut off",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5g"
+      },
+      {
+        "name": "one byte too many",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucA"
+      },
+      {
+        "name": "an address length beyond the text",
+        "text": "izmir1._zE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc"
+      },
+      {
+        "name": "an unknown flag",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ueA"
+      },
+      {
+        "name": "the passphrase flag without a salt",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucC"
+      },
+      {
+        "name": "the passphrase flag with a short salt",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucC3N3e3-Dh4uPk5ebn6Onq"
+      },
+      {
+        "name": "the post-quantum flag without a fingerprint",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucE"
+      },
+      {
+        "name": "the post-quantum flag with a short fingerprint",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucE5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQ"
+      },
+      {
+        "name": "a server key that is not on the curve",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIAv__________________________________________yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc"
+      },
+      {
+        "name": "a server key of an unknown form",
+        "text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIBaYvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc"
+      }
+    ]
+  },
+  "file_sizes": [
+    {
+      "name": "empty",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 0,
+      "plain_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5"
+      ],
+      "blob_size": 28,
+      "blob_sha256": "fe8283f45221304f5967071b26cd0e61775cced7ecb5c92156749358b57ed0eb"
+    },
+    {
+      "name": "one byte",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 1,
+      "plain_sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5"
+      ],
+      "blob_size": 29,
+      "blob_sha256": "782341caff4fa73fb259cfe884e4275655c6edc99042233ad65c89a11b5a8457"
+    },
+    {
+      "name": "one byte less than a chunk",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 65535,
+      "plain_sha256": "dda402a2c028f0cbbdbc5c6ebae965eed9c75f71236e7022b0386d3455d5ae2f",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5"
+      ],
+      "blob_size": 65563,
+      "blob_sha256": "bfc2d541a198bf0055857eff25bf2621e5bb07db5ff48faf9eb27da43a870475"
+    },
+    {
+      "name": "exactly one chunk",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 65536,
+      "plain_sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5"
+      ],
+      "blob_size": 65564,
+      "blob_sha256": "ff156c8b38b3c2fa8c8eb43b06c21685f77698899937864d499f66e77f32383b"
+    },
+    {
+      "name": "one byte more than a chunk",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 65537,
+      "plain_sha256": "237356e18b503616912abb8ffaed3a72591e397d4ac294c4637917d48a3f529d",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5",
+        "abacadaeafb0b1b2b3b4b5b6"
+      ],
+      "blob_size": 65593,
+      "blob_sha256": "d98d9aa560293b128cafe547f3ab2bfbdfc2fe0521ab5044412a0febc4c2a5c6"
+    },
+    {
+      "name": "exactly two chunks",
+      "key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "file_id": "file-0003",
+      "plain_size": 131072,
+      "plain_sha256": "feb1e4409d009e0ec502eaabe321f86b5197a881e9b765252ec8a75d6957596d",
+      "ivs": [
+        "aaabacadaeafb0b1b2b3b4b5",
+        "abacadaeafb0b1b2b3b4b5b6"
+      ],
+      "blob_size": 131128,
+      "blob_sha256": "d7a79bdb3400efcc5342732166ff5031de98162232e5b11e1ab73ceb8fac6ceb"
+    }
+  ],
   "post_quantum": {
     "hkdf": {
       "ikm": "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526",
