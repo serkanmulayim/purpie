@@ -126,6 +126,31 @@ class IzmirApiTest {
         }.toString()
     }
 
+    /** The answer to a sent message: the message as stored, with the body as the app sealed it. */
+    private fun storedAnswer(body: ByteArray): String {
+        val req = Json.parseToJsonElement(String(body)).jsonObject
+        return buildJsonObject {
+            put("message", buildJsonObject {
+                put("id", req["id"]!!); put("conversation_id", req["conversation_id"]!!); put("sender", "user")
+                put("type", req["type"]!!); put("enc", req["enc"]!!); put("status", "sent"); put("created", 3.0)
+            })
+        }.toString()
+    }
+
+    /** The answer to a tapped card button: card m1 of conversation c9 with the choice, sealed by the server. */
+    private fun cardAnswer(): String {
+        val (kid, kek) = keks.entries.last().toPair()
+        val enc = IzmirCrypto.sealEnvelope(kid, kek, """{"text":"Run it?","answered":"once"}""".toByteArray()) {
+            IzmirCrypto.msgAad("c9", "m1", "agent", "card", it)
+        }
+        return buildJsonObject {
+            put("message", buildJsonObject {
+                put("id", "m1"); put("conversation_id", "c9"); put("sender", "agent"); put("type", "card")
+                put("enc", enc); put("status", "sent"); put("created", 3.0)
+            })
+        }.toString()
+    }
+
     /** A signed call as Izmir handles it: check the device's signature and clock, then sign the answer. */
     private fun signedAnswer(request: RecordedRequest): MockResponse {
         val h = request.headers
@@ -144,6 +169,10 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/keys" -> 200 to wrappedKeys().toString()
             request.url.encodedPath == "/v1/profiles" -> 200 to """{"profiles":[{"id":"default","name":"Home"}]}"""
             request.url.encodedPath == "/v1/p/default/sync" -> 200 to syncAnswer()
+            request.url.encodedPath == "/v1/p/default/messages" -> 200 to storedAnswer(body)
+            request.url.encodedPath == "/v1/p/default/files" && request.method == "POST" -> 200 to "{}"
+            request.url.encodedPath == "/v1/p/default/conversations/c9" && request.method == "PATCH" -> 200 to "{}"
+            request.url.encodedPath == "/v1/p/default/cards/m1/answer" -> 200 to cardAnswer()
             request.url.encodedPath == "/v1/p/work" && oldIzmir -> 404 to "404: Not Found"
             request.url.encodedPath == "/v1/p/work" && request.method == "PATCH" ->
                 200 to """{"profile":{"id":"work","name":"Office","voice":true}}"""
@@ -192,6 +221,75 @@ class IzmirApiTest {
         oldIzmir = true
         val old = runCatching { api.renameProfile("work", "Office") }.exceptionOrNull() as ApiException
         assertEquals(IzmirApi.OLD_IZMIR, old.message)
+    }
+
+    /**
+     * Everything a person wrote leaves the app sealed: message text, a file's content, its name, caption and key,
+     * and a chat's title. Each sealed part opens only as what it is (its chat, message id, sender and type).
+     * Plain by design: ids, the type, a profile's name and the value of a tapped card button.
+     */
+    @Test
+    fun whatThePersonWroteLeavesTheAppSealed() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
+        val kekFor = { id: String -> keks[id] }
+        /** The body of the last request, as bytes read as text. */
+        fun sent() = String(seen.last().body!!.toByteArray(), Charsets.ISO_8859_1)
+        /** The sealed message of the last request, opened as [id] of [type] in chat c9; null when it does not open. */
+        fun opened(id: String, type: String, conversation: String = "c9", sender: String = "user"): JsonObject? = runCatching {
+            val enc = Json.parseToJsonElement(sent()).jsonObject["enc"]!!.jsonObject
+            Json.parseToJsonElement(String(IzmirCrypto.openEnvelope(enc, kekFor) {
+                IzmirCrypto.msgAad(conversation, id, sender, type, it)
+            })).jsonObject
+        }.getOrNull()
+
+        // A text message.
+        val stored = api.sendText("default", "m7", "c9", "MARK-text")
+        assertEquals("MARK-text", stored.message.body["text"]!!.jsonPrimitive.content)
+        assertEquals(setOf("id", "conversation_id", "type", "enc"), Json.parseToJsonElement(sent()).jsonObject.keys)
+        assertTrue("MARK" !in sent())
+        assertEquals("MARK-text", opened("m7", "text")!!["text"]!!.jsonPrimitive.content)
+        assertEquals(null, opened("m8", "text")) // not as another message
+        assertEquals(null, opened("m7", "file")) // not as another type
+        assertEquals(null, opened("m7", "text", conversation = "c1")) // not in another chat
+        assertEquals(null, opened("m7", "text", sender = "agent")) // not as Hermes's words
+
+        // A file: the content goes up sealed with a key of its own, and that key travels only inside the sealed body.
+        val content = "MARK-content ".repeat(500).toByteArray()
+        val (fileId, key) = api.upload("default", "c9", content)
+        assertEquals("id=$fileId", seen.last().url.encodedQuery!!.substringAfter("&"))
+        val blob = seen.last().body!!.toByteArray()
+        assertTrue("MARK" !in sent())
+        assertTrue(content.contentEquals(IzmirCrypto.unsealFile(key, fileId, blob)))
+        assertThrows(app.purpie.crypto.CryptoException::class.java) { IzmirCrypto.unsealFile(key, "another", blob) }
+        assertThrows(app.purpie.crypto.CryptoException::class.java) { IzmirCrypto.unsealFile(IzmirCrypto.newKey(), fileId, blob) }
+        api.sendFile("default", "m8", "c9", fileId, key, "MARK-name.txt", "text/plain", content.size.toLong(), "MARK-caption")
+        assertTrue("MARK" !in sent())
+        assertTrue(IzmirCrypto.b64e(key) !in sent())
+        val file = opened("m8", "file")!!
+        assertEquals(listOf("MARK-name.txt", "MARK-caption", IzmirCrypto.b64e(key), fileId),
+            listOf("name", "caption", "key", "file_id").map { file[it]!!.jsonPrimitive.content })
+        assertEquals(null, opened("m8", "text"))
+
+        // A chat's title.
+        api.renameConversation("default", "c9", "  MARK-title ")
+        val patch = Json.parseToJsonElement(sent()).jsonObject
+        assertEquals(setOf("title"), patch.keys)
+        assertTrue("MARK" !in sent())
+        val title = patch["title"]!!.jsonObject
+        assertEquals("MARK-title", String(IzmirCrypto.openEnvelope(title, kekFor) { IzmirCrypto.titleAad("c9", it) }))
+        assertThrows(app.purpie.crypto.CryptoException::class.java) {
+            IzmirCrypto.openEnvelope(title, kekFor) { IzmirCrypto.titleAad("c1", it) } // not another chat's title
+        }
+        assertThrows(app.purpie.crypto.CryptoException::class.java) {
+            IzmirCrypto.openEnvelope(title, kekFor) { IzmirCrypto.msgAad("c9", "m7", "user", "text", it) } // not a message
+        }
+
+        // A tapped card button: one of the card's own option values, plain; the card comes back sealed.
+        val card = api.answerCard("default", "m1", "once")
+        assertEquals("""{"value":"once"}""", sent())
+        assertEquals("once", card.body["answered"]!!.jsonPrimitive.content)
     }
 
     /** Pairing runs the handshake; sync opens bodies and titles; a rotated KEK is fetched automatically. */

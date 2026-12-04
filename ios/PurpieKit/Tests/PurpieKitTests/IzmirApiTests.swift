@@ -79,6 +79,24 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         ]), ("cursor", 2), ("typing", ["c1"]), ("new_field", 1)).text
     }
 
+    /// The answer to a sent message: the message as stored, with the body as the app sealed it.
+    func storedAnswer(_ body: Data) throws -> String {
+        let req = try JSON.parse(body)
+        return obj(("message", obj(("id", .string(req.s("id"))), ("conversation_id", .string(req.s("conversation_id"))),
+            ("sender", "user"), ("type", .string(req.s("type"))), ("enc", req["enc"] ?? .null), ("status", "sent"),
+            ("created", 3.0)))).text
+    }
+
+    /// The answer to a tapped card button: card m1 of conversation c9 with the choice, sealed by the server.
+    func cardAnswer() throws -> String {
+        let (kid, kek) = keks.last!
+        let enc = try IzmirCrypto.sealEnvelope(kid, kek, Data(#"{"text":"Run it?","answered":"once"}"#.utf8)) {
+            IzmirCrypto.msgAad("c9", "m1", "agent", "card", $0)
+        }
+        return obj(("message", obj(("id", "m1"), ("conversation_id", "c9"), ("sender", "agent"), ("type", "card"),
+            ("enc", enc), ("status", "sent"), ("created", 3.0)))).text
+    }
+
     /// A signed call as Izmir handles it: check the device's signature and clock, then sign the answer.
     func signedAnswer(_ request: URLRequest) throws -> (Int, [String: String], Data) {
         let h = { (k: String) in request.value(forHTTPHeaderField: k) ?? "" }
@@ -98,6 +116,10 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/keys": (code, answer) = (200, try wrappedKeys().text)
         case "/v1/profiles": (code, answer) = (200, #"{"profiles":[{"id":"default","name":"Home"}]}"#)
         case "/v1/p/default/sync": (code, answer) = (200, try syncAnswer())
+        case "/v1/p/default/messages": (code, answer) = (200, try storedAnswer(request.httpBody ?? Data()))
+        case "/v1/p/default/files" where request.httpMethod == "POST": (code, answer) = (200, "{}")
+        case "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH": (code, answer) = (200, "{}")
+        case "/v1/p/default/cards/m1/answer": (code, answer) = (200, try cardAnswer())
         case "/v1/p/work" where oldIzmir: (code, answer) = (404, "404: Not Found")
         case "/v1/p/work" where request.httpMethod == "PATCH":
             (code, answer) = (200, #"{"profile":{"id":"work","name":"Office","voice":true}}"#)
@@ -141,6 +163,70 @@ struct IzmirApiTests {
         await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in
             (e as? ApiError)?.message == IzmirApi.oldIzmir
         }
+    }
+
+    /// Everything a person wrote leaves the app sealed: message text, a file's content, its name, caption and key,
+    /// and a chat's title. Each sealed part opens only as what it is (its chat, message id, sender and type).
+    /// Plain by design: ids, the type, a profile's name and the value of a tapped card button.
+    @Test func whatThePersonWroteLeavesTheAppSealed() async throws {
+        let server = FakeIzmir()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
+        let api = IzmirApi(base, keyring: paired.keyring, http: server)
+        let kekFor = { (id: String) in server.keks.first { $0.0 == id }?.1 }
+        /// The body of the last request, as bytes read as text.
+        func sent() -> String { String(decoding: server.seen.last?.httpBody ?? Data(), as: UTF8.self) }
+        /// The sealed message of the last request, opened as `id` of `type` in a chat; nil when it does not open.
+        func opened(_ id: String, _ type: String, conversation: String = "c9", sender: String = "user") -> JSON? {
+            guard let enc = try? JSON.parse(Data(sent().utf8))["enc"] else { return nil }
+            let plain = try? IzmirCrypto.openEnvelope(enc, kekFor: kekFor) { IzmirCrypto.msgAad(conversation, id, sender, type, $0) }
+            return plain.flatMap { try? JSON.parse($0) }
+        }
+
+        // A text message.
+        let stored = try await api.sendText(profile: "default", id: "m7", conversationId: "c9", text: "MARK-text")
+        #expect(stored.body["text"]?.string == "MARK-text")
+        #expect(Set((try JSON.parse(Data(sent().utf8)).pairs ?? []).map { $0.0 }) == ["id", "conversation_id", "type", "enc"])
+        #expect(!sent().contains("MARK"))
+        #expect(opened("m7", "text")?["text"]?.string == "MARK-text")
+        #expect(opened("m8", "text") == nil) // not as another message
+        #expect(opened("m7", "file") == nil) // not as another type
+        #expect(opened("m7", "text", conversation: "c1") == nil) // not in another chat
+        #expect(opened("m7", "text", sender: "agent") == nil) // not as Hermes's words
+
+        // A file: the content goes up sealed with a key of its own, and that key travels only inside the sealed body.
+        let content = Data(String(repeating: "MARK-content ", count: 500).utf8)
+        let (fileId, key) = try await api.upload(profile: "default", conversationId: "c9", bytes: content)
+        #expect(server.seen.last?.url?.query?.hasSuffix("id=\(fileId)") == true)
+        let blob = server.seen.last?.httpBody ?? Data()
+        #expect(blob.range(of: Data("MARK".utf8)) == nil)
+        #expect(try IzmirCrypto.unsealFile(key, fileId, blob) == content)
+        #expect(throws: CryptoError.self) { try IzmirCrypto.unsealFile(key, "another", blob) }
+        #expect(throws: CryptoError.self) { try IzmirCrypto.unsealFile(IzmirCrypto.newKey(), fileId, blob) }
+        _ = try await api.sendFile(profile: "default", id: "m8", conversationId: "c9", fileId: fileId, key: key,
+                                   name: "MARK-name.txt", mime: "text/plain", size: Int64(content.count), caption: "MARK-caption")
+        #expect(!sent().contains("MARK") && !sent().contains(IzmirCrypto.b64e(key)))
+        let file = opened("m8", "file")
+        #expect(["name", "caption", "key", "file_id"].map { file?[$0]?.string } == ["MARK-name.txt", "MARK-caption", IzmirCrypto.b64e(key), fileId])
+        #expect(opened("m8", "text") == nil)
+
+        // A chat's title.
+        try await api.renameConversation(profile: "default", conversationId: "c9", title: "  MARK-title ")
+        let patch = try JSON.parse(Data(sent().utf8))
+        #expect((patch.pairs ?? []).map { $0.0 } == ["title"])
+        #expect(!sent().contains("MARK"))
+        let title = patch["title"]
+        #expect(try IzmirCrypto.openEnvelope(title, kekFor: kekFor) { IzmirCrypto.titleAad("c9", $0) } == Data("MARK-title".utf8))
+        #expect(throws: CryptoError.self) { // not another chat's title
+            try IzmirCrypto.openEnvelope(title, kekFor: kekFor) { IzmirCrypto.titleAad("c1", $0) }
+        }
+        #expect(throws: CryptoError.self) { // not a message
+            try IzmirCrypto.openEnvelope(title, kekFor: kekFor) { IzmirCrypto.msgAad("c9", "m7", "user", "text", $0) }
+        }
+
+        // A tapped card button: one of the card's own option values, plain; the card comes back sealed.
+        let card = try await api.answerCard(profile: "default", messageId: "m1", value: "once")
+        #expect(sent() == #"{"value":"once"}"#)
+        #expect(card.body["answered"]?.string == "once")
     }
 
     /// Pairing runs the handshake; sync opens bodies and titles; a rotated KEK is fetched automatically.

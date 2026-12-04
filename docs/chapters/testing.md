@@ -91,7 +91,10 @@ The unit tests cover the crypto against Izmir's shared test vectors (`shared/tes
 [pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, addresses, sync and
 statistics. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
 texts); Izmir and both apps run that same list. Key delivery, key rotation, pairing again and saving the keys are
-tested per app in both pairing modes (`KeyringTest.kt`, `KeyringTests.swift`). After a protocol change in Izmir, copy
+tested per app in both pairing modes (`KeyringTest.kt`, `KeyringTests.swift`). The API tests of both apps check that
+what a person wrote leaves the app sealed (message text, file content, file name, caption and key, chat title) and
+opens only as the message or title it belongs to; ids, a profile's name and the value of a tapped card button are plain
+by design. After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file and over the iOS copy
 (`ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json`, which GitHub checks is identical) first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 
