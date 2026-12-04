@@ -64,7 +64,8 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Start the gateway and wait for its pairing text (it prints one at every start). Each start has its own log
+# Start the gateway and wait for its pairing text (it prints one at every start). The tests pair more often
+# than Izmir allows per minute (10), so the gateway gets a higher limit. Each start has its own log
 # (gateway-1.log, gateway-2.log, …); gateway.log points to the current one.
 rm -f "$WORK"/gateway*.log
 start_gateway() {
@@ -73,7 +74,7 @@ start_gateway() {
     local log="$WORK/gateway-$n.log"
     ln -sf "gateway-$n.log" "$WORK/gateway.log"
     (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
-        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5) >"$log" 2>&1 &
+        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5 --pair-limit 1000) >"$log" 2>&1 &
     echo $! >"$WORK/gateway.pid"
     for _ in $(seq 1 60); do
         grep -q "izmir1\." "$log" 2>/dev/null && return 0
