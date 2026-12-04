@@ -5,6 +5,8 @@ android/app/build/
 android/local.properties
 android/.kotlin/
 .idea/
+.vscode/
+*.code-workspace
 *.iml
 .DS_Store
 # Kept local on purpose (same as the other repos).
