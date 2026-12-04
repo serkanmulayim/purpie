@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonArray
 import app.purpie.data.ChatCache
 import android.content.Intent
 import app.purpie.data.KeepFiles
+import app.purpie.data.SyncRetry
 import app.purpie.data.FileStore
 import app.purpie.data.ConversationUi
 import app.purpie.data.Delivery
@@ -992,6 +993,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Keep a server's profile list fresh and one sync loop running per profile. */
     private suspend fun serverLoop(serverId: String) {
         var failures = 0
+        var fresh = true // no request finished since this loop started (the app just came to the foreground)
         while (viewModelScope.isActive) {
             val api = apis[serverId] ?: return
             try {
@@ -1000,10 +1002,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updateServer(serverId) { it.copy(online = true, problem = null, unauthorized = false,
                     notice = health.compat.notice, pqOffered = health.postQuantum) }
                 failures = 0
+                fresh = false
                 delay(60_000)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The first request after coming back got no answer: try once more at once, without showing it.
+                if (SyncRetry.quiet(fresh, answered = e is ApiException)) {
+                    fresh = false
+                    delay(SyncRetry.QUICK_MS)
+                    continue
+                }
+                fresh = false
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
                 val rejected = e is ApiException && e.code == 401
                 updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
@@ -1013,7 +1023,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return // nothing to retry until the phone is paired again
                 }
                 failures++
-                delay(listOf(2_000L, 5_000L, 10_000L, 30_000L)[minOf(failures - 1, 3)])
+                delay(SyncRetry.waitMs(failures))
             }
         }
     }
@@ -1039,6 +1049,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun profileLoop(serverId: String, profile: String) {
         val key = chatKey(serverId, profile)
         var failures = 0
+        var fresh = true // no request finished since this loop started (the app just came to the foreground)
         var needInfo = true
         var more = true
         while (viewModelScope.isActive) {
@@ -1071,15 +1082,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (goingDown && !restarted) updateProfile(serverId, profile) { it.copy(online = true, problem = null, everOnline = true) }
                 else profileOnline(serverId, profile, back = restarted)
                 failures = 0
+                fresh = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The first request after coming back got no answer: try once more at once, without showing it.
+                if (SyncRetry.quiet(fresh, answered = e is ApiException)) {
+                    fresh = false
+                    delay(SyncRetry.QUICK_MS)
+                    continue
+                }
+                fresh = false
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
                 updateProfile(serverId, profile) { it.offline(problem) }
                 needInfo = true
                 more = false
                 failures++
-                delay(listOf(2_000L, 5_000L, 10_000L, 30_000L)[minOf(failures - 1, 3)])
+                delay(SyncRetry.waitMs(failures))
             }
         }
     }

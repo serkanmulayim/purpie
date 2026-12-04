@@ -984,15 +984,15 @@ final class AppModel {
         profileTasks.removeAll()
     }
 
-    /// Wait before retrying after [failures] failed attempts.
+    /// Wait before retrying after [failures] shown failures in a row.
     private func backoff(_ failures: Int) async {
-        let seconds = [2.0, 5.0, 10.0, 30.0][min(failures - 1, 3)]
-        try? await Task.sleep(for: .seconds(seconds))
+        try? await Task.sleep(for: .seconds(SyncRetry.wait(failures)))
     }
 
     /// Keep a server's profile list fresh and one sync loop running per profile.
     private func serverLoop(_ serverId: String) async {
         var failures = 0
+        var fresh = true // no request finished since this loop started (the app just came to the foreground)
         while !Task.isCancelled {
             guard let api = apis[serverId] else { return }
             do {
@@ -1003,9 +1003,17 @@ final class AppModel {
                     $0.pqOffered = health.postQuantum
                 }
                 failures = 0
+                fresh = false
                 try? await Task.sleep(for: .seconds(60))
             } catch {
                 if Task.isCancelled { return }
+                // The first request after coming back got no answer: try once more at once, without showing it.
+                let quiet = SyncRetry.quiet(fresh: fresh, answered: error is ApiError)
+                fresh = false
+                if quiet {
+                    try? await Task.sleep(for: .seconds(SyncRetry.quick))
+                    continue
+                }
                 let rejected = (error as? ApiError)?.code == 401
                 let problem = error is ApiError ? message(error) : "Not reachable: \(message(error))"
                 updateServer(serverId) { s in
@@ -1048,6 +1056,7 @@ final class AppModel {
     private func profileLoop(_ serverId: String, _ profile: String) async {
         let key = chatKey(serverId, profile)
         var failures = 0
+        var fresh = true // no request finished since this loop started (the app just came to the foreground)
         var needInfo = true
         var more = true
         while !Task.isCancelled {
@@ -1083,8 +1092,16 @@ final class AppModel {
                     profileOnline(serverId, profile, back: restarted)
                 }
                 failures = 0
+                fresh = false
             } catch {
                 if Task.isCancelled { return }
+                // The first request after coming back got no answer: try once more at once, without showing it.
+                let quiet = SyncRetry.quiet(fresh: fresh, answered: error is ApiError)
+                fresh = false
+                if quiet {
+                    try? await Task.sleep(for: .seconds(SyncRetry.quick))
+                    continue
+                }
                 let problem = error is ApiError ? message(error) : "Not reachable: \(message(error))"
                 updateProfile(serverId, profile) { $0.offline(problem) }
                 needInfo = true
