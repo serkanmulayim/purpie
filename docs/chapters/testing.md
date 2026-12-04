@@ -58,7 +58,7 @@ from outside an app store until that protection is turned off. The phone reaches
 | "Wrong passphrase, or an old code" | Type the pairing passphrase again (section 3), or show a new QR: wrong tries use up the code |
 | "This is not the Izmir you paired with" | The certificate at that address differs from the QR's: check the address, or pair again |
 | "Pair again" on Home | The device was revoked |
-| "This pairing code needs a newer app; update Purpie" | This Purpie is older than post-quantum pairing (0.0.1): update it |
+| "This pairing code needs a newer app; update Purpie" | This Purpie build is older than post-quantum pairing: update it |
 | "This Hermes accepts only phones with post-quantum cryptography (PQC)" | This Hermes refuses phones below Android 17 or iOS 26 (and older app versions): its setup setting [ECC-only phones](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#ecc-only-phones) is "no" |
 | "This Izmir's post-quantum keys do not match the pairing code" | Something else answers at that address: check the address and show a new QR. Nothing was sent |
 | "This phone supports post-quantum pairing, but the pairing code it used had no post-quantum part" | The code lost its end on the way (e.g. cut off when pasted): show a new QR |
@@ -150,7 +150,7 @@ What to try on each:
    `hermes izmir revoke <old id>` on the Hermes machine.
 4. A Hermes whose Python lacks the algorithms (`hermes izmir status` says so): every device pairs with P-256,
    Settings says that this Hermes does not support PQC, and the pair-again notice never appears.
-5. Purpie 0.0.1 with a current Izmir: "This pairing code needs a newer app; update Purpie".
+5. A Purpie build from before post-quantum pairing with a current Izmir: "This pairing code needs a newer app; update Purpie".
 6. A Hermes that refuses ECC-only phones (`hermes izmir setup --no-ecc-only-phones`): a device of T1 or T3 gets
    "This Hermes accepts only phones with post-quantum cryptography (PQC)…" when it pairs; T2 and T4 pair as before.
 
