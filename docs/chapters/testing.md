@@ -134,7 +134,9 @@ the app from nothing, so tests do not depend on each other:
 
 The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file,
 and can make the app act as an older system (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
-both kinds of tests for every change under `ios/` or `shared/` (`.github/workflows/ios.yml`) and keeps the screenshots.
+the unit tests for every change under `ios/` or `shared/` (`.github/workflows/ios.yml`). The end-to-end tests run on
+this computer; on GitHub they run only when started by hand (Actions → iOS E2E, `.github/workflows/ios-e2e.yml`,
+about 20 minutes; it keeps the screenshots).
 
 ## 7. Post-quantum pairing
 
