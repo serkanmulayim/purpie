@@ -1,6 +1,7 @@
 # Purpie
 
 [![Android Tests](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml/badge.svg)](https://github.com/serkanmulayim/purpie/actions/workflows/tests.yml)
+[![iOS Tests](https://github.com/serkanmulayim/purpie/actions/workflows/ios.yml/badge.svg)](https://github.com/serkanmulayim/purpie/actions/workflows/ios.yml)
 
 <img src="shared/brand/logo.png" alt="Purpie logo" width="160">
 
@@ -24,15 +25,20 @@ Hermes.
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
 - **Files kept encrypted** too: tap a file to open it; long-press for **Save to…** (any folder, Google Drive) or
   **Share…**. Kept 1 week, 1 month or forever (Settings).
-- Device keys held in the Android Keystore hardware: they sign every call and receive the encryption keys.
+- **Device keys held in the device's hardware** (Android Keystore; Secure Enclave on iPhone and iPad): they sign
+  every call and receive the encryption keys.
 
 **Status:** early development.
 
 ## Get started
 
-1. Install Purpie on the phone (Android 12 or newer): open the latest
-   [release](https://github.com/serkanmulayim/purpie/releases/latest) on the phone, download `purpie-<version>.apk`
-   and open it. Allow installs from your browser or file app when asked. Later releases install over it.
+1. Install Purpie:
+   - **Android** (12 or newer): open the latest
+     [release](https://github.com/serkanmulayim/purpie/releases/latest) on the phone, download
+     `purpie-<version>.apk` and open it. Allow installs from your browser or file app when asked. Later releases
+     install over it.
+   - **iPhone and iPad** (iOS 17 or newer): build it with Xcode, see [iPhone and iPad](#iphone-and-ipad). There
+     is no App Store or TestFlight build yet.
 2. On the Hermes machine, set up Izmir: [Izmir install](https://github.com/serkanmulayim/izmir#install).
 3. In Purpie: **Add a Hermes** → **Scan QR code**; it pairs as soon as the scan succeeds. Without a camera, paste
    the text printed under the QR in **Or enter it by hand** (with the address if needed) and tap **Pair**.
@@ -40,7 +46,7 @@ Hermes.
 The phone must reach Izmir's address (same network, Tailscale or an SSH tunnel). Emulator and phone details:
 [testing](docs/chapters/testing.md).
 
-## Build
+## Android
 
 Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 17.
 
@@ -58,8 +64,7 @@ An app installed with `installDebug` has another signature: uninstall it once be
 
 ## iPhone and iPad
 
-The iOS app is in [`ios/`](ios) (iOS 17 or newer). It has the same features. Its device keys are held in the
-Secure Enclave. Notifications come from background checks, which iOS schedules (Settings → Notifications).
+The iOS app is in [`ios/`](ios) (iOS 17 or newer). It has the same features. Notifications come from background checks, which iOS schedules (Settings → Notifications).
 Building requires Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
 
 ```
