@@ -21,6 +21,8 @@ android {
         versionCode = System.getenv("PURPIE_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("PURPIE_VERSION_NAME") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // End-to-end tests (src/androidTest): every test starts from an app without data.
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
     }
 
     // Release signing: the key comes only from the environment (the release workflow's secrets), never the repo.
@@ -52,6 +54,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        execution = "ANDROIDX_TEST_ORCHESTRATOR" // each end-to-end test in its own process, data cleared before it
     }
     // Izmir's test vectors, one copy for both apps (shared/test-vectors).
     sourceSets["test"].resources.directories.add(rootProject.file("../shared/test-vectors").path)
@@ -79,4 +82,11 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    // End-to-end tests on an emulator against Izmir's echo gateway (scripts/e2e.sh).
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.espresso.intents) // stands in for the file picker and viewer apps
+    androidTestUtil(libs.androidx.test.orchestrator)
 }

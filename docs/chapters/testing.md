@@ -68,15 +68,26 @@ from outside an app store until that protection is turned off. The phone reaches
 
 ## 5. Automated tests
 
-From the repo root, with no emulator, phone or Hermes needed:
+| Tests | Command | Needs |
+|---|---|---|
+| Unit tests | `cd android && ./gradlew testDebugUnitTest` | nothing else |
+| The whole app against a real Izmir | `android/scripts/e2e.sh` | a running emulator |
 
-```bash
-cd android && ./gradlew testDebugUnitTest
-```
+The unit tests run on GitHub for every push (the badge in the README); the end-to-end tests run on this computer only
+(there is no GitHub workflow for them).
 
-The same tests run on GitHub for every push (the badge in the README).
+`e2e.sh` works like the [iOS one](#6-iphone-and-ipad): it starts Izmir's echo gateway on port 8797, makes the pairing
+codes and runs the UI tests (`android/app/src/androidTest`) on the running emulator (`ONLY=<test>` runs one test;
+`TIMEOUT_SCALE=3 RETRIES=1` for slow machines). The tests are the same flows as the iOS table in section 6. Each test
+runs in its own process on an app without data. The build removes Purpie (debug) from the emulator afterwards. A
+failed test leaves a screenshot in `android/app/build/outputs/connected_android_test_additional_output`.
 
-They cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`) in both
+What stands in for what cannot run in a test: the QR scanner gets its code and the app can act as an older Android
+version (`TestHooks.kt`, debug builds only); the file picker and the viewer app are replaced by the test. "A restart
+of the app" starts the app's screen and logic again in the same process. The camera, microphone and key hardware are
+checked on a real phone.
+
+The unit tests cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`) in both
 [pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, addresses, sync and
 statistics. After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file and over the iOS copy

@@ -135,22 +135,24 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
         Section("4 · Scan the QR code")
         Note("Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: the phone " +
             "pairs as soon as the scan succeeds.")
+        // What a scan leads to: pair at once when the code has everything, otherwise say what is missing.
+        val onScanned = { text: String ->
+            pairing = text
+            val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
+            when {
+                scanned == null -> vm.showError("This QR is not an Izmir pairing code.")
+                scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 5.")
+                scanned.salt != null && passphrase.isBlank() ->
+                    vm.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
+                else -> vm.pair(text, "", port, name, repairId, passphrase) // everything else is in the QR
+            }
+        }
         Button(onClick = {
+            app.purpie.TestHooks.scanned()?.let { onScanned(it); return@Button } // a UI test: no camera
             val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
                 .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
             com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
-                .addOnSuccessListener { code ->
-                    val text = code.rawValue ?: return@addOnSuccessListener
-                    pairing = text
-                    val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
-                    when {
-                        scanned == null -> vm.showError("This QR is not an Izmir pairing code.")
-                        scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 5.")
-                        scanned.salt != null && passphrase.isBlank() ->
-                            vm.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
-                        else -> vm.pair(text, "", port, name, repairId, passphrase) // everything else is in the QR
-                    }
-                }
+                .addOnSuccessListener { code -> code.rawValue?.let(onScanned) }
                 .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 5.") }
         }, enabled = !state.busy, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Scan QR code") }
         Section("5 · Or enter it by hand")
@@ -166,7 +168,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                         // Izmir pairs in post-quantum mode with phones that support it: say which way this phone will pair.
                         when {
                             p.pqFingerprint == null -> ""
-                            android.os.Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK -> " Pairs with post-quantum cryptography (PQC)."
+                            app.purpie.TestHooks.sdkInt() >= IzmirCrypto.PQ_MIN_SDK -> " Pairs with post-quantum cryptography (PQC)."
                             else -> " Pairs without post-quantum cryptography (PQC): this phone uses P-256 (PQC needs Android 17 or newer)."
                         }
                 },
@@ -295,7 +297,7 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
         HorizontalDivider(Modifier.padding(top = 16.dp))
         Section("This phone")
         Note(if (server.online) "Online." else (server.problem ?: "Connecting…"))
-        Note(server.postQuantumLine(android.os.Build.VERSION.SDK_INT))
+        Note(server.postQuantumLine(app.purpie.TestHooks.sdkInt()))
         Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none running Izmir" } +
             ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
         Note("To lock this phone out from the Hermes side: hermes izmir devices, then hermes izmir revoke <id>.")

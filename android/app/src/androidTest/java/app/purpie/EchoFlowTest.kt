@@ -1,0 +1,352 @@
+package app.purpie
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.os.Build
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.purpie.crypto.IzmirCrypto
+import app.purpie.data.ChatPalette
+import app.purpie.data.PqNotice
+import org.hamcrest.Matchers.startsWith
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The app's main flows against the echo gateway, one per test, each from a fresh start (the same as on iOS). */
+@RunWith(AndroidJUnit4::class)
+class EchoFlowTest : EchoTestCase() {
+    /** Pairing by hand: the pairing text and the address typed in, then Home shows the profile; Settings lists the
+     * paired Izmir by its address. */
+    @Test
+    fun pairByHandShowsTheProfile() {
+        launch()
+        pairByHand()
+        tapIcon("Settings")
+        waitForText("$host:$port")
+    }
+
+    /** Pairing by scanning: the scanner's stand-in reads the code (which carries the address). */
+    @Test
+    fun pairByScanningQr() {
+        TestHooks.scannedCode = nextCode()
+        launch()
+        tap("Scan QR code")
+        waitForHome()
+    }
+
+    /** A message goes to Delivered, the Markdown reply arrives, and its statistics open. */
+    @Test
+    fun chatReplyAndStatistics() {
+        launch()
+        pairByHand()
+        openNewChat()
+        send("Merhaba from the test")
+        waitForText("Delivered")
+        waitForEcho("Merhaba from the test")
+        waitForText("characters") // the Markdown table of the echo
+        tapIcon("About this reply")
+        waitForText("Response time", 10)
+        waitForText("Model", 10)
+        tapIcon("Close")
+    }
+
+    /** An approval card arrives, a tap answers it, and Hermes gets the answer. */
+    @Test
+    fun approvalCard() {
+        launch()
+        pairByHand()
+        openNewChat()
+        send("approve")
+        waitForText("Approval needed")
+        tap(textStartsWith("Allow") and hasClickAction())
+        waitForText("Approval answer")
+    }
+
+    /** A multiple-choice question: a tap on an option is what Hermes receives. */
+    @Test
+    fun choiceCard() {
+        launch()
+        pairByHand()
+        openNewChat()
+        send("choose")
+        waitForText("Which colour?")
+        tap("Green")
+        waitForText("Clarify answer")
+    }
+
+    /** A file goes up encrypted and comes back down: it is sent, delivered, and a tap hands the decrypted copy to
+     * a viewer app (the file picker and the viewer are stand-ins). */
+    @Test
+    fun fileRoundTrip() {
+        launch()
+        pairByHand()
+        openNewChat()
+        val picked = Intent().setData(testFile("purpie-test.txt", FILE_TEXT))
+        Intents.intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+            .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, picked))
+        tapIcon("Attach a file")
+        waitForText("purpie-test.txt")
+        tapIcon("Send")
+        waitForText("Delivered")
+        waitForText("tap to open")
+        tap(hasText("purpie-test.txt") and hasClickAction())
+        var opened: Intent? = null // what the app asks a viewer to show
+        waitUntil(30, "the file is handed to a viewer app") {
+            opened = Intents.getIntents().firstOrNull { it.action == Intent.ACTION_CHOOSER }
+                ?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+            opened != null
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val content = context.contentResolver.openInputStream(opened!!.data!!)!!.use { it.readBytes().decodeToString() }
+        assertEquals("the viewer gets the decrypted file", FILE_TEXT, content)
+    }
+
+    /** Slash commands: typing "/" lists Hermes's commands; a picked one is completed in the box. */
+    @Test
+    fun slashCommands() {
+        launch()
+        pairByHand()
+        openNewChat()
+        compose.onNode(messageBox).performTextInput("/")
+        tap(textStartsWith("/") and hasClickAction(), 15)
+        val text = typed(compose.onNode(messageBox))
+        assertTrue("the command is completed in the message box: “$text”", text.startsWith("/") && text.length > 2)
+    }
+
+    /** The message bar: the emoji panel puts an emoji in the box; the send button replaces the mic while there is
+     * text; the grayed-out mic says that voice messages are off (the echo profile has none). */
+    @Test
+    fun messageBar() {
+        launch()
+        pairByHand()
+        openNewChat()
+        assertFalse("an empty box shows the mic, not send", shows(hasContentDescription("Send")))
+        tapIcon("Emoji")
+        waitUntil(20, "the emoji panel shows 😀") { // the panel is an Android view that loads its emoji first
+            runCatching { // each emoji is described as "😀 emoji"; a miss is tried again, without Espresso's report
+                onView(withContentDescription(startsWith("😀"))).withFailureHandler { e, _ -> throw e }.perform(click())
+            }.isSuccess
+        }
+        waitUntil(10, "the emoji is in the message box") { typed(compose.onNode(messageBox)) == "😀" }
+        wait(hasContentDescription("Send"), 5, "text in the box shows send")
+        tapIcon("Keyboard")
+        compose.onNode(messageBox).performTextClearance()
+        wait(hasContentDescription("Voice messages are off"), 5, "the mic says that voice messages are off")
+    }
+
+    /** A chat can be renamed and deleted from the chat list (long-press). */
+    @Test
+    fun renameAndDeleteChat() {
+        launch()
+        pairByHand()
+        openNewChat()
+        val first = unique("first chat")
+        send(first)
+        waitForText("Delivered")
+        tapIcon("Back")
+        wait(chatRow(first)).performTouchInput { longClick() }
+        tap("Rename")
+        val renamed = unique("Renamed")
+        wait(hasSetTextAction(), 5).performTextReplacement(renamed)
+        tap("Save")
+        wait(chatRow(renamed), 20, "the new name is shown").performTouchInput { longClick() }
+        tap("Delete") // in the long-press menu
+        tap("Delete") // in the question that follows
+        waitGone(chatRow(renamed), 20, "the chat is deleted")
+    }
+
+    /** Chats are kept on the phone: after a restart of the app the chat is there. */
+    @Test
+    fun chatsSurviveRestart() {
+        launch()
+        pairByHand()
+        openNewChat()
+        val text = unique("kept on the phone")
+        send(text)
+        waitForText("Delivered")
+        relaunch()
+        waitForHome()
+        tap(profileRow)
+        tap(chatRow(text))
+        wait(messageBox, 10)
+        waitForText(text)
+    }
+
+    /** Settings: the light palette applies at once and stays after a restart of the app. */
+    @Test
+    fun lightPaletteIsKept() {
+        val light = hasText(ChatPalette.LIGHT.label) and isSelectable()
+        launch()
+        pairByHand()
+        tapIcon("Settings")
+        tap(light)
+        compose.onNode(light).assertIsSelected()
+        relaunch()
+        waitForHome()
+        tapIcon("Settings")
+        wait(light).assertIsSelected()
+    }
+
+    /** Hermes restarts: the chat says "Back online" when it answers again, and a new message is echoed. */
+    @Test
+    fun restartShowsStatusLines() {
+        launch()
+        pairByHand()
+        openNewChat()
+        send(unique("before the restart"))
+        waitForText("Delivered")
+        restartGateway(downSeconds = 8)
+        waitForText("Back online", 120)
+        val after = unique("after the restart")
+        send(after)
+        waitForEcho(after, 40)
+    }
+
+    /** Forgetting the Hermes removes it and its chats; the app is back at Add a Hermes. */
+    @Test
+    fun forgetHermes() {
+        launch()
+        pairByHand()
+        openServerSettings()
+        tap("Forget this Hermes")
+        tap("Forget")
+        wait(pairingField, 15, "back at Add a Hermes")
+    }
+
+    /** Post-quantum pairing (Android 17 or newer; Izmir always offers it): a chat works, and after a restart of
+     * the app (the stored keys are read back) Settings shows the mode. */
+    @Test
+    fun postQuantumPairing() {
+        assumeTrue("Post-quantum pairing needs Android 17 or newer.", Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK)
+        launch()
+        pairByHand()
+        openNewChat()
+        val text = unique("post-quantum")
+        send(text)
+        waitForText("Delivered")
+        waitForEcho(text)
+        relaunch()
+        waitForHome()
+        openServerSettings()
+        waitForText("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024")
+        assertFalse("nothing to suggest: it already uses PQC", shows(hasText(PqNotice.TEXT)))
+    }
+
+    /** The same kind of pairing code on a phone older than Android 17 (the app is told to act as one): the pairing
+     * screen says that this phone pairs with P-256, it pairs and chats, and Settings says it is not post-quantum. */
+    @Test
+    fun olderSystemPairsWithP256() {
+        pairAsOlderSystem()
+        openNewChat()
+        val text = unique("older system")
+        send(text)
+        waitForEcho(text)
+        tapIcon("Back")
+        tapIcon("Back")
+        waitForHome()
+        assertFalse("this system cannot do PQC: nothing to suggest", shows(hasText(PqNotice.TEXT)))
+        openServerSettings()
+        waitForText("This pairing does not use post-quantum cryptography (PQC); it uses P-256. This phone does not support PQC")
+        assertFalse(shows(hasText(PqNotice.TEXT)))
+    }
+
+    /** The phone becomes capable (the app stops acting as an older system, like after a system update): one
+     * notice on Home and in Settings suggests pairing again. Closed, it stays away, also after a restart, and
+     * nothing is blocked. Pairing again from Settings then gives a pairing with PQC, and no notice. */
+    @Test
+    fun pairAgainNoticeWhenThePhoneSupportsPqc() {
+        assumeTrue("PQC needs Android 17 or newer.", Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK)
+        val notice = hasText(PqNotice.TEXT)
+        pairAsOlderSystem()
+        assertFalse(shows(notice))
+        TestHooks.sdk = null // this phone supports PQC now
+        relaunch()
+        waitForHome()
+        wait(notice, 40, "the notice appears on Home at app start")
+        // It does not block the app: a chat works while it is shown.
+        openNewChat()
+        val text = unique("notice shown")
+        send(text)
+        waitForEcho(text)
+        tapIcon("Back")
+        tapIcon("Back")
+        waitForHome()
+        // Settings shows the same notice; its button opens the pair-again screen of that Hermes.
+        tapIcon("Settings")
+        wait(notice)
+        tap("Pair again")
+        wait(pairingField, 15, "Pair again opens the pairing screen")
+        tapIcon("Back") // leaving the pairing screen leads to Home
+        waitForHome()
+        // Closed: gone on Home and in Settings, and still gone after a restart of the app.
+        tap("Close")
+        waitGone(notice, 10)
+        tapIcon("Settings")
+        waitForText("$host:$port")
+        assertFalse(shows(notice))
+        relaunch()
+        waitForHome()
+        Thread.sleep(5000) // longer than the notice took to appear before
+        compose.waitForIdle()
+        assertFalse("a closed notice stays closed", shows(notice))
+        // The Settings line still says how to get PQC, and pairing again there gives it.
+        openServerSettings()
+        assertFalse(shows(notice))
+        waitForText("This phone and this Hermes support PQC: tap Pair again to use it.")
+        tap("Pair again")
+        wait(pairingField, 15).performTextInput(nextCode())
+        waitForText("Pairs with post-quantum cryptography (PQC).")
+        tap("Pair")
+        waitForHome()
+        assertFalse(shows(notice))
+        openServerSettings()
+        waitForText("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024")
+    }
+
+    /** From Home: Settings, then the page of the paired Hermes. */
+    private fun openServerSettings() {
+        tapIcon("Settings")
+        tap(textWith("$host:$port") and hasClickAction())
+        waitForText("This phone")
+    }
+
+    /** Start as a phone older than Android 17 and pair from the usual kind of code: the pairing screen says that
+     * this phone pairs without PQC. Ends on Home. */
+    private fun pairAsOlderSystem() {
+        TestHooks.sdk = IzmirCrypto.PQ_MIN_SDK - 1
+        launch()
+        wait(pairingField, 30).performTextInput(nextCode())
+        waitForText("Pairs without post-quantum cryptography (PQC): this phone uses P-256")
+        typeAddress()
+        tap("Pair")
+        waitForHome()
+    }
+
+    companion object {
+        const val FILE_TEXT = "Purpie test file\n" // content of the file sent in fileRoundTrip
+    }
+}

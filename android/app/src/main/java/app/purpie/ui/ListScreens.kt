@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -172,7 +173,8 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
                     LazyColumn {
                         items(selected.profiles, key = { it.id }) { p ->
-                            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { vm.go(Screen.Conversations(selected.id, p.id)) },
+                            Row(Modifier.fillMaxWidth().testTag("profile-${p.id}")
+                                .combinedClickable(onClick = { vm.go(Screen.Conversations(selected.id, p.id)) },
                                     onLongClick = { menuFor = p })
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -203,7 +205,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
  */
 @Composable
 fun PqNotices(state: UiState, vm: AppViewModel) {
-    state.servers.filter { it.pqNotice(android.os.Build.VERSION.SDK_INT, app.purpie.BuildConfig.VERSION_NAME) }.forEach { s ->
+    state.servers.filter { it.pqNotice(app.purpie.TestHooks.sdkInt(), app.purpie.BuildConfig.VERSION_NAME) }.forEach { s ->
         androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.secondaryContainer,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip16()) {
             Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {

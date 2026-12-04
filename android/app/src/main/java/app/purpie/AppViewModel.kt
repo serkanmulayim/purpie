@@ -615,11 +615,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
         IzmirApi(clean, http = client, token = token).health()
         // Post-quantum when Izmir offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
-        val postQuantum = pairing.pqFingerprint != null && Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK
+        val postQuantum = pairing.pqFingerprint != null && TestHooks.sdkInt() >= IzmirCrypto.PQ_MIN_SDK
         val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID(), postQuantum) // new hardware-held keys
         val paired = try {
             IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
-                IzmirCrypto.capabilities(Build.VERSION.SDK_INT))
+                IzmirCrypto.capabilities(TestHooks.sdkInt()))
         } catch (e: Exception) {
             device.delete()
             throw e
@@ -662,7 +662,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Close the "pair again for PQC" notice of one Hermes: it stays away until the app or the system is updated. */
     fun closePqNotice(serverId: String) = task {
-        val stamp = app.purpie.data.PqNotice.stamp(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT)
+        val stamp = app.purpie.data.PqNotice.stamp(BuildConfig.VERSION_NAME, TestHooks.sdkInt())
         saved = saved.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }
         prefs.saveServers(saved)
         _state.update { s -> s.copy(servers = s.servers.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }) }
