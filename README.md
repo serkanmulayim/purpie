@@ -12,9 +12,11 @@ Hermes.
 - **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over pinned HTTPS.
 - **QR pairing** from `hermes izmir pair`, with the pairing passphrase when the Hermes has one; one QR covers every
   profile of that Hermes.
-- **Post-quantum pairing** (ML-KEM-1024 and ML-DSA-87 next to P-256) on Android 17 or newer and iOS 26 or newer
-  ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#post-quantum)); older systems pair with P-256 from the same QR, and Settings shows
-  which one a pairing uses. When a phone becomes capable, the app suggests pairing again.
+- **Post-quantum cryptography (PQC)** on Android 17 or newer and iOS 26 or newer: ML-KEM-1024 and ML-DSA-87 next
+  to P-256 for pairing, key delivery and signatures
+  ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#post-quantum)). Older
+  systems fall back to elliptic-curve cryptography (ECC, P-256) from the same QR, and Settings shows which one a
+  pairing uses. When a phone becomes capable, the app suggests pairing again.
 - **Several Hermes deployments** and their **profiles**, each with its own chats.
 - **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
   sending, per-reply statistics.
