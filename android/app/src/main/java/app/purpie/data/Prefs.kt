@@ -43,7 +43,7 @@ class Prefs(private val context: Context) {
     private val keepFilesKey = stringPreferencesKey("keep_files") // how long downloaded files stay (KeepFiles)
     private val selectedKey = stringPreferencesKey("selected_server") // Hermes shown on Home
     private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
-    private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background" flags as 0/1
+    private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background,ntfy" flags as 0/1
     private val waitKey = stringPreferencesKey("notify_wait_minutes") // background wait, minutes
 
     /** Saved servers. */
@@ -70,13 +70,13 @@ class Prefs(private val context: Context) {
         val flags = data[notifyKey]?.split(",")?.map { it == "1" } ?: emptyList()
         val wait = data[waitKey]?.toIntOrNull()?.takeIf { it in NotifyPrefs.WAIT_CHOICES } ?: NotifyPrefs().waitMinutes
         return NotifyPrefs(flags.getOrElse(0) { true }, flags.getOrElse(1) { true }, flags.getOrElse(2) { false },
-            flags.getOrElse(3) { false }, wait)
+            flags.getOrElse(3) { false }, wait, flags.getOrElse(4) { false })
     }
 
     /** Save notification choices. */
     suspend fun saveNotify(n: NotifyPrefs) {
         context.store.edit {
-            it[notifyKey] = listOf(n.replies, n.approvals, n.scheduled, n.background).joinToString(",") { b -> if (b) "1" else "0" }
+            it[notifyKey] = listOf(n.replies, n.approvals, n.scheduled, n.background, n.ntfy).joinToString(",") { b -> if (b) "1" else "0" }
             it[waitKey] = n.waitMinutes.toString()
         }
     }

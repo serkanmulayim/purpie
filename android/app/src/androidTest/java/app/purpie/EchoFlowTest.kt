@@ -3,6 +3,7 @@ package app.purpie
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -23,12 +24,14 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.purpie.crypto.IzmirCrypto
 import app.purpie.data.ChatPalette
 import app.purpie.data.PqNotice
+import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.startsWith
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -248,6 +251,32 @@ class EchoFlowTest : EchoTestCase() {
         waitForHome()
         tapIcon("Settings")
         wait(light).assertIsSelected()
+    }
+
+    /**
+     * Settings: "Notify through ntfy" shows what Izmir says to subscribe to in the ntfy app (the echo gateway has
+     * ntfy turned on, see e2e.sh), opens the ntfy app at that server and topic, and stays on after a restart.
+     */
+    @Test
+    fun ntfySettings() {
+        launch()
+        pairByHand()
+        tapIcon("Settings")
+        tap("Notify through ntfy")
+        waitForText("Server: https://ntfy.example.test:8443")
+        waitForText("Topic: purpie-e2e")
+        waitForText("User: phone")
+        waitForText("Password: e2e-password")
+        Intents.intending(hasAction(Intent.ACTION_VIEW)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
+        tap("Open in ntfy")
+        Intents.intended(allOf(hasAction(Intent.ACTION_VIEW),
+            hasData(Uri.parse("ntfy://ntfy.example.test:8443/purpie-e2e?display=Purpie"))))
+        relaunch()
+        waitForHome()
+        tapIcon("Settings")
+        waitForText("Topic: purpie-e2e")
+        tap("Notify through ntfy") // off again: the details go away
+        waitGone(textWith("Topic: purpie-e2e"))
     }
 
     /** Hermes restarts: the chat says "Back online" when it answers again, and a new message is echoed. */

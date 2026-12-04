@@ -31,6 +31,22 @@ data class ProfileOut(
     val id: String, // id in URLs ("default" for the main profile)
     val name: String, // shown in the app
     val voice: Boolean = false, // the app may offer voice messages (Izmir's voice switch, Hermes's speech-to-text on)
+    val ntfy: Boolean = false, // this profile sends ntfy notifications (`hermes izmir ntfy on`)
+)
+
+/** What the phone's ntfy app subscribes to, as Izmir sends it (checked by [app.purpie.data.NtfySubscription.of]). */
+@Serializable
+data class NtfyOut(
+    val url: String = "", // the ntfy server as phones reach it
+    val topic: String = "", // the topic
+    val user: String = "", // the phones' read-only ntfy account ("" = none)
+    val password: String = "", // its password
+)
+
+/** GET /v1/p/{profile}/notifications. */
+@Serializable
+data class NotificationsOut(
+    val ntfy: NtfyOut? = null, // null when the profile sends no ntfy notifications
 )
 
 /** PATCH /v1/p/{profile}: the renamed profile. */

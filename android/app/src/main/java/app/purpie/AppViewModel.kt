@@ -31,6 +31,7 @@ import app.purpie.data.FileStore
 import app.purpie.data.ConversationUi
 import app.purpie.data.Delivery
 import app.purpie.data.NotifyPrefs
+import app.purpie.data.NtfySubscription
 import app.purpie.data.OutboxItem
 import app.purpie.data.Prefs
 import app.purpie.data.SavedServer
@@ -86,6 +87,7 @@ data class ProfileUi(
     val problem: String? = null, // why it is offline, if known
     val commands: List<Command> = emptyList(), // slash commands
     val voice: Boolean = false, // offer voice messages (record button)
+    val ntfy: Boolean = false, // this profile sends ntfy notifications
     val everOnline: Boolean = false, // reached at least once since the app started
     val downSince: Long? = null, // when it stopped answering after having answered (ms), null while fine
     val restarting: Boolean = false, // Hermes said it is shutting down or restarting, and is not back yet
@@ -134,6 +136,12 @@ data class ServerUi(
     fun profile(id: String): ProfileUi? = profiles.firstOrNull { it.id == id }
 }
 
+/** One Hermes's ntfy subscription as Settings shows it. */
+data class NtfyUi(
+    val server: String, // the Hermes's name
+    val subscription: NtfySubscription, // what the ntfy app subscribes to
+)
+
 /** Whole UI state. */
 data class UiState(
     val screen: Screen = Screen.Home, // current screen
@@ -154,6 +162,7 @@ data class UiState(
     val playing: String? = null, // id of the voice message playing now
     val notice: String? = null, // a passing notice from Hermes (e.g. "restarting"), shown as a banner until closed
     val unanswered: Set<String> = emptySet(), // "server/profile/conversation" whose last message Hermes went down on
+    val ntfy: List<NtfyUi>? = null, // what the ntfy app subscribes to, per Hermes (Settings); null until read
 ) {
     /** Unread messages from Hermes in one conversation. */
     fun unread(serverId: String, profile: String, conversationId: String): Int {
@@ -529,6 +538,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Read from every reachable Hermes what the ntfy app subscribes to (Settings → Notify through ntfy): one row per
+     * server and topic. Profiles without ntfy, unreachable servers and answers of an unexpected form give no row.
+     */
+    fun loadNtfy() {
+        viewModelScope.launch {
+            val rows = mutableListOf<NtfyUi>()
+            for (server in _state.value.servers) {
+                val api = apis[server.id] ?: continue
+                for (profile in server.profiles.filter { it.ntfy }) {
+                    val sub = withContext(Dispatchers.IO) {
+                        runCatching { NtfySubscription.of(api.notifications(profile.id)) }.getOrNull()
+                    } ?: continue
+                    if (rows.none { it.subscription.url == sub.url && it.subscription.topic == sub.topic }) {
+                        rows += NtfyUi(server.name, sub)
+                    }
+                }
+            }
+            _state.update { it.copy(ntfy = rows) }
+        }
+    }
+
     /** Open one chat (from a notification tap). */
     fun openChat(serverId: String, profile: String, conversationId: String) {
         if (saved.any { it.id == serverId }) go(Screen.Chat(serverId, profile, conversationId))
@@ -638,7 +669,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val api = makeApi(server, clean) ?: throw IllegalStateException("Could not store the keys.")
         apis[server.id] = api
         val profiles = runCatching { api.profiles() }.getOrDefault(emptyList())
-        val row = server.toUi().copy(online = true, pqOffered = pairing.pqFingerprint != null, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice) })
+        val row = server.toUi().copy(online = true, pqOffered = pairing.pqFingerprint != null, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice, ntfy = p.ntfy) })
         _state.update { s -> s.copy(servers = s.servers.filterNot { it.id == server.id } + row) }
         selectServer(server.id)
         if (foreground) startSync(server.id)
@@ -1034,7 +1065,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { cache.saveProfiles(serverId, list.map { it.id to it.name }) }
         updateServer(serverId) { s ->
             s.copy(profiles = list.map { p ->
-                s.profile(p.id)?.copy(name = p.name, voice = p.voice) ?: ProfileUi(p.id, p.name, voice = p.voice)
+                s.profile(p.id)?.copy(name = p.name, voice = p.voice, ntfy = p.ntfy)
+                    ?: ProfileUi(p.id, p.name, voice = p.voice, ntfy = p.ntfy)
             })
         }
         profileJobs.keys.filter { it.startsWith("$serverId/") && it.substringAfter('/') !in ids }

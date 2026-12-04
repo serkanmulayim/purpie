@@ -380,7 +380,11 @@ class IzmirApi(
         IzmirCrypto.unsealFile(key, fileId, blob)
     }
 
-    /** Profile name, this device, slash commands. */
+    /** What the ntfy app subscribes to for this profile's notifications; null when the profile sends none. */
+    suspend fun notifications(profile: String): NtfyOut? =
+        json.decodeFromString<NotificationsOut>(call("GET", "${p(profile)}/notifications")).ntfy
+
+    /** The profile's slash commands. */
     suspend fun commands(profile: String): List<Command> =
         json.decodeFromString<CommandsOut>(call("GET", "${p(profile)}/commands")).commands
 

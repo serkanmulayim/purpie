@@ -120,6 +120,9 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/p/default/files" where request.httpMethod == "POST": (code, answer) = (200, "{}")
         case "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH": (code, answer) = (200, "{}")
         case "/v1/p/default/cards/m1/answer": (code, answer) = (200, try cardAnswer())
+        case "/v1/p/default/notifications":
+            (code, answer) = (200, #"{"ntfy":{"url":"https://my-hermes.example.ts.net:8443","topic":"purpie-1a2b","user":"phone","password":"s3cret"}}"#)
+        case "/v1/p/quiet/notifications": (code, answer) = (200, #"{"ntfy":null}"#)
         case "/v1/p/default" where request.httpMethod == "PATCH":
             (code, answer) = (400, #"{"error":{"code":"bad_name","message":"name must be 1-40 characters."}}"#)
         case "/v1/p/gone":
@@ -174,6 +177,19 @@ struct IzmirApiTests {
         await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in
             (e as? ApiError)?.message == IzmirApi.oldIzmir
         }
+    }
+
+    /// The ntfy subscription is read with a signed request; a profile without notifications answers nil.
+    @Test func ntfySubscription() async throws {
+        let server = FakeIzmir()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPhone", device: SoftwareDeviceKeys())
+        let api = IzmirApi(base, keyring: paired.keyring, http: server)
+        let sub = try await api.notifications(profile: "default")
+        #expect(server.seen.last?.url?.path == "/v1/p/default/notifications")
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Signature") != nil)
+        #expect(sub == NtfySubscription(url: "https://my-hermes.example.ts.net:8443", topic: "purpie-1a2b", user: "phone", password: "s3cret"))
+        #expect(try await api.notifications(profile: "quiet") == nil)
+        #expect(try await api.profiles().first?.ntfy == false) // an Izmir from before ntfy: the field is missing
     }
 
     /// Everything a person wrote leaves the app sealed: message text, a file's content, its name, caption and key,

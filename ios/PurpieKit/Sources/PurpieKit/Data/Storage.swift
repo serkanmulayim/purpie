@@ -98,12 +98,14 @@ public final class Prefs: @unchecked Sendable {
         get {
             NotifyPrefs(replies: store.object(forKey: "notify_replies") as? Bool ?? true,
                         approvals: store.object(forKey: "notify_approvals") as? Bool ?? true,
-                        background: store.object(forKey: "notify_background") as? Bool ?? false)
+                        background: store.object(forKey: "notify_background") as? Bool ?? false,
+                        ntfy: store.object(forKey: "notify_ntfy") as? Bool ?? false)
         }
         set {
             store.set(newValue.replies, forKey: "notify_replies")
             store.set(newValue.approvals, forKey: "notify_approvals")
             store.set(newValue.background, forKey: "notify_background")
+            store.set(newValue.ntfy, forKey: "notify_ntfy")
         }
     }
 

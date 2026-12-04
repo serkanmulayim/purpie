@@ -162,11 +162,13 @@ public struct NotifyPrefs: Equatable, Sendable {
     public var replies = true // notify when Hermes replies while the app is in the background
     public var approvals = true // notify when Hermes waits for an approval or an answer
     public var background = false // check for news in the background (iOS decides when)
+    public var ntfy = false // use the ntfy app: Izmir posts "You have messages in Purpie" to an ntfy topic
 
     /// Choices from their parts.
-    public init(replies: Bool = true, approvals: Bool = true, background: Bool = false) {
+    public init(replies: Bool = true, approvals: Bool = true, background: Bool = false, ntfy: Bool = false) {
         self.replies = replies
         self.approvals = approvals
         self.background = background
+        self.ntfy = ntfy
     }
 }

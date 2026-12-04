@@ -73,7 +73,10 @@ start_gateway() {
     while [ -e "$WORK/gateway-$n.log" ]; do n=$((n + 1)); done
     local log="$WORK/gateway-$n.log"
     ln -sf "gateway-$n.log" "$WORK/gateway.log"
+    # ntfy is on for the Settings test: the address is not a real server, so no notification leaves this computer.
     (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
+        IZMIR_NTFY=true IZMIR_NTFY_URL=http://127.0.0.1:9 IZMIR_NTFY_TOPIC=purpie-e2e \
+        IZMIR_NTFY_APP_URL=https://ntfy.example.test:8443 IZMIR_NTFY_APP_USER=phone IZMIR_NTFY_APP_PASSWORD=e2e-password \
         exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5 --pair-limit 1000) >"$log" 2>&1 &
     echo $! >"$WORK/gateway.pid"
     for _ in $(seq 1 60); do

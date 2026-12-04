@@ -234,6 +234,12 @@ struct SettingsScreen: View {
             NotifyRow(title: "Approvals and questions", note: "Notify when Hermes waits for your answer", on: model.notify.approvals) {
                 var n = model.notify; n.approvals = $0; model.setNotify(n)
             }
+            NotifyRow(title: "Notify through ntfy",
+                      note: "Shows \"You have messages in Purpie\" while Purpie is closed, at once. Needs the ntfy app on " +
+                        "this device, and ntfy turned on in Hermes (hermes izmir ntfy on).",
+                      on: model.notify.ntfy) { var n = model.notify; n.ntfy = $0; model.setNotify(n) }
+                .accessibilityIdentifier("notify-ntfy")
+            if model.notify.ntfy { NtfyDetails() }
             Separator().padding(.top, 8)
 
             SectionTitle(text: "About")
@@ -292,6 +298,60 @@ struct ServerSettingsScreen: View {
                 Text("Removes it and all its profiles from this device, with unsent messages. Chats stay on the Hermes machine.")
             }
         }
+    }
+}
+
+/// What to subscribe to in the ntfy app, read from each Hermes, with a button that opens the ntfy app.
+struct NtfyDetails: View {
+    @Environment(AppModel.self) private var model // app state
+    @Environment(\.openURL) private var openURL // opens the ntfy app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let rows = model.ntfy {
+                if rows.isEmpty {
+                    Note(text: "No reachable Hermes sends ntfy notifications. On the Hermes machine: hermes izmir ntfy on, " +
+                         "then hermes gateway restart.")
+                }
+                ForEach(rows, id: \.subscription.link) { row in
+                    let sub = row.subscription
+                    PlainNote(text: "\(row.server): subscribe in the ntfy app to")
+                    Group {
+                        PlainNote(text: "Server: \(sub.url)")
+                        PlainNote(text: "Topic: \(sub.topic)")
+                        if !sub.user.isEmpty {
+                            PlainNote(text: "User: \(sub.user)")
+                            PlainNote(text: "Password: \(sub.password)")
+                        }
+                    }
+                    .textSelection(.enabled)
+                    Button("Open in ntfy") {
+                        guard let link = URL(string: sub.link) else { return }
+                        openURL(link) { opened in
+                            if !opened { model.showError("The ntfy app is not installed on this device, or it does not open this link: subscribe there by hand.") }
+                        }
+                    }
+                    .buttonStyle(OutlineButtonStyle()).padding(.horizontal, 16).padding(.vertical, 4)
+                }
+                if rows.contains(where: { !$0.subscription.user.isEmpty }) {
+                    Note(text: "In the ntfy app, add the user first (Settings → Manage users), then subscribe.")
+                }
+            } else {
+                Note(text: "Reading the ntfy settings from Hermes…")
+            }
+        }
+        .task(id: model.servers.map { s in "\(s.id):\(s.profiles.map { $0.ntfy })" }) { await model.loadNtfy() }
+    }
+}
+
+/// A note shown exactly as given: no Markdown and no links, for values that come from a Hermes.
+struct PlainNote: View {
+    @Environment(\.chat) private var c // colors
+    let text: String // the note
+
+    var body: some View {
+        Text(verbatim: text).font(.footnote).foregroundStyle(c.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 3)
     }
 }
 

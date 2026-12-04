@@ -212,6 +212,31 @@ final class EchoFlowTests: EchoTestCase {
         snap("light-after-restart")
     }
 
+    /// Settings: "Notify through ntfy" shows what Izmir says to subscribe to in the ntfy app (the echo gateway has ntfy
+    /// turned on, see e2e.sh) and stays on after a restart. Without the ntfy app, "Open in ntfy" says so.
+    func testNtfySettings() {
+        launchFresh()
+        pairByHand()
+        app.buttons["settings"].tap()
+        let toggle = wait(app.switches["notify-ntfy"])
+        for _ in 0..<8 where !toggle.isHittable { app.swipeUp() }
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        waitForText("Server: https://ntfy.example.test:8443")
+        waitForText("Topic: purpie-e2e")
+        waitForText("User: phone")
+        waitForText("Password: e2e-password")
+        snap("ntfy")
+        let open = app.buttons["Open in ntfy"]
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        open.tap()
+        waitForAnyText("The ntfy app is not installed")
+        app.alerts.buttons.firstMatch.tap()
+        relaunch()
+        waitForHome()
+        app.buttons["settings"].tap()
+        waitForText("Topic: purpie-e2e")
+    }
+
     /// Hermes restarts: the chat says it is not reachable while it is down, then "Back online" (a new boot id).
     func testRestartShowsStatusLines() {
         launchFresh()

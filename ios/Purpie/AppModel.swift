@@ -22,6 +22,7 @@ struct ProfileUi: Equatable, Identifiable {
     var problem: String? = nil // why it is offline, if known
     var commands: [Command] = [] // slash commands
     var voice = false // offer voice messages (record button)
+    var ntfy = false // this profile sends ntfy notifications
     var everOnline = false // reached at least once since the app started
     var downSince: Double? = nil // when it stopped answering after having answered (epoch s), nil while fine
     var restarting = false // Hermes said it is shutting down or restarting, and is not back yet
@@ -33,6 +34,12 @@ struct ProfileUi: Equatable, Identifiable {
         self.problem = problem
         if downSince == nil, everOnline { downSince = nowSeconds() }
     }
+}
+
+/// One Hermes's ntfy subscription as Settings shows it.
+struct NtfyUi: Equatable {
+    let server: String // the Hermes's name
+    let subscription: NtfySubscription // what the ntfy app subscribes to
 }
 
 /// A paired server (one Hermes deployment) as the UI shows it.
@@ -90,6 +97,7 @@ final class AppModel {
     var servers: [ServerUi] = [] // paired servers
     var selectedServerId: String? // Hermes shown on Home (remembered)
     var notify = NotifyPrefs() // notification choices
+    var ntfy: [NtfyUi]? // what the ntfy app subscribes to, per Hermes (Settings); nil until read
     var palette: ChatPalette = .dark // the app's color design
     var chats: [String: ServerChats] = [:] // chatKey(server, profile) → its conversations and messages
     var typing: [String: Set<String>] = [:] // chatKey(server, profile) → conversations where Hermes types
@@ -507,12 +515,29 @@ final class AppModel {
         prefs.palette = p
     }
 
-    /// Change notification choices (asks for permission when one is turned on).
+    /// Change notification choices (asks for permission when one of Purpie's own is turned on; the ntfy app shows
+    /// its notifications itself).
     func setNotify(_ n: NotifyPrefs) {
+        let ownChanged = n.replies != notify.replies || n.approvals != notify.approvals || n.background != notify.background
         notify = n
         prefs.notify = n
-        if n.replies || n.approvals { Notifier.requestPermission() }
+        if ownChanged && (n.replies || n.approvals) { Notifier.requestPermission() }
         Notifier.schedule(n.background)
+    }
+
+    /// Read from every reachable Hermes what the ntfy app subscribes to (Settings → Notify through ntfy): one row per
+    /// server and topic. Profiles without ntfy, unreachable servers and answers of an unexpected form give no row.
+    func loadNtfy() async {
+        var rows: [NtfyUi] = []
+        for server in servers {
+            guard let api = apis[server.id] else { continue }
+            for profile in server.profiles where profile.ntfy {
+                guard let sub = try? await api.notifications(profile: profile.id),
+                      !rows.contains(where: { $0.subscription.url == sub.url && $0.subscription.topic == sub.topic }) else { continue }
+                rows.append(NtfyUi(server: server.name, subscription: sub))
+            }
+        }
+        ntfy = rows
     }
 
     /// Open one chat (from a notification tap).
@@ -635,7 +660,7 @@ final class AppModel {
             var row = self.toUi(server)
             row.online = true
             row.pqOffered = pairing.pqFingerprint != nil
-            row.profiles = profiles.map { ProfileUi(id: $0.id, name: $0.name, voice: $0.voice) }
+            row.profiles = profiles.map { ProfileUi(id: $0.id, name: $0.name, voice: $0.voice, ntfy: $0.ntfy) }
             self.servers = self.servers.filter { $0.id != server.id } + [row]
             self.selectServer(server.id)
             if self.foreground { self.startSync(only: server.id) }
@@ -1040,6 +1065,7 @@ final class AppModel {
                 var row = s.profile(p.id) ?? ProfileUi(id: p.id, name: p.name)
                 row.name = p.name
                 row.voice = p.voice
+                row.ntfy = p.ntfy
                 return row
             }
         }

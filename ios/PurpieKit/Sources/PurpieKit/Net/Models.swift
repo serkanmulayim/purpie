@@ -59,6 +59,7 @@ public struct ProfileOut: Equatable, Sendable {
     public let id: String // id in URLs ("default" for the main profile)
     public let name: String // shown in the app
     public let voice: Bool // the app may offer voice messages
+    public var ntfy = false // this profile sends ntfy notifications (`hermes izmir ntfy on`)
 }
 
 /// One slash command.

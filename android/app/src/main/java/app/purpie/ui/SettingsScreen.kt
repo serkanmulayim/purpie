@@ -260,6 +260,10 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             vm.setNotify(state.notify.copy(replies = it)) }
         NotifyRow("Approvals and questions", "Notify when Hermes waits for your answer", state.notify.approvals) {
             vm.setNotify(state.notify.copy(approvals = it)) }
+        NotifyRow("Notify through ntfy", "Shows \"You have messages in Purpie\" while Purpie is closed, without a " +
+            "background connection. Needs the ntfy app on this phone, and ntfy turned on in Hermes " +
+            "(hermes izmir ntfy on).", state.notify.ntfy) { vm.setNotify(state.notify.copy(ntfy = it)) }
+        if (state.notify.ntfy) NtfyDetails(state, vm)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("About")
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -313,6 +317,51 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
                 "Hermes machine.") },
             confirmButton = { TextButton(onClick = { confirmForget = false; vm.forgetServer(serverId) }) { Text("Forget") } },
             dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
+    }
+}
+
+/** What to subscribe to in the ntfy app, read from each Hermes, with a button that opens the ntfy app. */
+@Composable
+private fun NtfyDetails(state: UiState, vm: AppViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(state.servers.map { s -> s.id to s.profiles.map { it.ntfy } }) { vm.loadNtfy() }
+    val rows = state.ntfy
+    if (rows == null) {
+        Note("Reading the ntfy settings from Hermes…")
+        return
+    }
+    if (rows.isEmpty()) {
+        Note("No reachable Hermes sends ntfy notifications. On the Hermes machine: hermes izmir ntfy on, then " +
+            "hermes gateway restart.")
+        return
+    }
+    rows.forEach { row ->
+        val sub = row.subscription
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Column {
+                Note("${row.server}: subscribe in the ntfy app to")
+                Note("Server: ${sub.url}")
+                Note("Topic: ${sub.topic}")
+                if (sub.user.isNotEmpty()) {
+                    Note("User: ${sub.user}")
+                    Note("Password: ${sub.password}")
+                }
+            }
+        }
+        OutlinedButton(onClick = {
+            try {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(sub.link())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: android.content.ActivityNotFoundException) {
+                vm.showError("The ntfy app is not installed on this phone.")
+            }
+        }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("Open in ntfy") }
+    }
+    if (rows.any { it.subscription.user.isNotEmpty() }) {
+        Note("In the ntfy app, add the user first (Settings → Manage users), then subscribe.")
+    }
+    if (state.notify.background) {
+        Note("With \"Notify in the background\" on, Purpie shows the messages itself and ntfy sends nothing.")
     }
 }
 
