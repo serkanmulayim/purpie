@@ -276,11 +276,15 @@ public final class IzmirApi: Sendable {
     }
 
     /// Profiles this Hermes serves right now.
-    public func profiles() async throws -> [ProfileOut] {
-        (try await callJSON("GET", "/v1/profiles"))["profiles"]?.array?.map {
-            ProfileOut(id: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "", voice: $0["voice"]?.bool ?? false,
-                       ntfy: $0["ntfy"]?.bool ?? false)
+    public func profiles() async throws -> [ProfileOut] { try await profileList().profiles }
+
+    /// The profiles, and whether this Hermes has notifications through ntfy on (an older Izmir: off).
+    public func profileList() async throws -> ProfilesOut {
+        let out = try await callJSON("GET", "/v1/profiles")
+        let profiles = out["profiles"]?.array?.map {
+            ProfileOut(id: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "", voice: $0["voice"]?.bool ?? false)
         } ?? []
+        return ProfilesOut(profiles: profiles, notifications: out["notifications"]?.bool ?? false)
     }
 
     /// Path prefix of one profile.
@@ -303,8 +307,7 @@ public final class IzmirApi: Sendable {
     public func renameProfile(profile: String, name: String) async throws -> ProfileOut {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let out = (try await profileChange("PATCH", profile, body: obj(("name", .string(clean)))))["profile"]
-        return ProfileOut(id: out?["id"]?.string ?? profile, name: out?["name"]?.string ?? clean, voice: out?["voice"]?.bool ?? false,
-                          ntfy: out?["ntfy"]?.bool ?? false)
+        return ProfileOut(id: out?["id"]?.string ?? profile, name: out?["name"]?.string ?? clean, voice: out?["voice"]?.bool ?? false)
     }
 
     /// Stop serving a profile to every paired device (its chats stay on the Hermes machine).
@@ -327,10 +330,27 @@ public final class IzmirApi: Sendable {
         try await call("GET", "\(p(profile))/files/\(fileId)")
     }
 
-    /// What the ntfy app subscribes to for this profile's notifications; nil when the profile sends none (or the
-    /// answer is not of the expected form).
-    public func notifications(profile: String) async throws -> NtfySubscription? {
-        NtfySubscription.of((try await callJSON("GET", "\(p(profile))/notifications"))["ntfy"])
+    /// Turn this device's ntfy notifications on at this Hermes: what the ntfy app subscribes to (this device's own
+    /// topic); nil when the Hermes has them off or the answer is not of the expected form. Asking again gives the
+    /// same topic.
+    public func notificationsOn() async throws -> NtfySubscription? {
+        let body = obj(("client", .string(NtfySubscription.clientId)), ("platform", .string(NtfySubscription.platform)))
+        do {
+            return NtfySubscription.of((try await callJSON("PUT", "/v1/notifications", body: body))["ntfy"])
+        } catch let e as ApiError where e.code == 409 {
+            return nil
+        }
+    }
+
+    /// Turn this device's ntfy notifications off at this Hermes: Izmir forgets its topic and posts nothing to it.
+    public func notificationsOff() async throws {
+        _ = try await call("DELETE", "/v1/notifications")
+    }
+
+    /// Ask Izmir to post the normal notification to this device's topic now (at most one per minute).
+    public func notificationsTest() async throws -> NotificationsTestOut {
+        let out = try await callJSON("POST", "/v1/notifications/test", body: obj())
+        return NotificationsTestOut(sent: out["sent"]?.bool ?? false, problem: out["problem"]?.string ?? "")
     }
 
     /// The profile's slash commands.

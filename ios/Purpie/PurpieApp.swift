@@ -22,6 +22,9 @@ struct PurpieApp: App {
                 .environment(model)
                 .onAppear { delegate.model = model }
                 .onChange(of: phase, initial: true) { _, now in model.setForeground(now == .active) }
+                // A tap on an ntfy notification opens purpie://open: iOS brings the app to the front. Nothing of
+                // a link is read, so no link (from the ntfy app or any other app) leads anywhere inside the app.
+                .onOpenURL { _ in }
         }
         .backgroundTask(.appRefresh(Notifier.refreshTask)) { await Notifier.backgroundCheck() }
     }

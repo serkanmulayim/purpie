@@ -14,6 +14,7 @@ final class FakeIzmir: Transport, @unchecked Sendable {
     var forgeNext = false // answer the next signed call without a valid signature
     var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
     var queued: [String] = [] // when set: plain answers to health checks, in order (no pairing)
+    var routes: ((String) -> (Int, String)?)? // a test's own answers by "METHOD /path" (nil = the ones below)
     let healthJson = #"{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}"# // health answer
 
     /// The pairing data a QR for this server would carry.
@@ -109,9 +110,11 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         let now = Int64(Date().timeIntervalSince1970) + skewSeconds
         let code: Int
         let answer: String
+        let own = (Int64(h("X-Izmir-Time")).map { abs(now - $0) <= 300 } ?? false) ? routes?("\(request.httpMethod!) \(comps.path)") : nil
         switch comps.path {
         case _ where abs(now - (Int64(h("X-Izmir-Time")) ?? 0)) > 300:
             (code, answer) = (401, #"{"error":{"code":"bad_time","message":"clock"},"server_time":\#(now)}"#)
+        case _ where own != nil: (code, answer) = own!
         case "/v1/health": (code, answer) = (200, healthJson)
         case "/v1/keys": (code, answer) = (200, try wrappedKeys().text)
         case "/v1/profiles": (code, answer) = (200, #"{"profiles":[{"id":"default","name":"Home"}]}"#)
@@ -120,9 +123,6 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/p/default/files" where request.httpMethod == "POST": (code, answer) = (200, "{}")
         case "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH": (code, answer) = (200, "{}")
         case "/v1/p/default/cards/m1/answer": (code, answer) = (200, try cardAnswer())
-        case "/v1/p/default/notifications":
-            (code, answer) = (200, #"{"ntfy":{"url":"https://my-hermes.example.ts.net:8443","topic":"purpie-1a2b","user":"phone","password":"s3cret"}}"#)
-        case "/v1/p/quiet/notifications": (code, answer) = (200, #"{"ntfy":null}"#)
         case "/v1/p/default" where request.httpMethod == "PATCH":
             (code, answer) = (400, #"{"error":{"code":"bad_name","message":"name must be 1-40 characters."}}"#)
         case "/v1/p/gone":
@@ -177,19 +177,6 @@ struct IzmirApiTests {
         await #expect { try await api.renameProfile(profile: "work", name: "Office") } throws: { e in
             (e as? ApiError)?.message == IzmirApi.oldIzmir
         }
-    }
-
-    /// The ntfy subscription is read with a signed request; a profile without notifications answers nil.
-    @Test func ntfySubscription() async throws {
-        let server = FakeIzmir()
-        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPhone", device: SoftwareDeviceKeys())
-        let api = IzmirApi(base, keyring: paired.keyring, http: server)
-        let sub = try await api.notifications(profile: "default")
-        #expect(server.seen.last?.url?.path == "/v1/p/default/notifications")
-        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Signature") != nil)
-        #expect(sub == NtfySubscription(url: "https://my-hermes.example.ts.net:8443", topic: "purpie-1a2b", user: "phone", password: "s3cret"))
-        #expect(try await api.notifications(profile: "quiet") == nil)
-        #expect(try await api.profiles().first?.ntfy == false) // an Izmir from before ntfy: the field is missing
     }
 
     /// Everything a person wrote leaves the app sealed: message text, a file's content, its name, caption and key,

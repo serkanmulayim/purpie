@@ -18,10 +18,19 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A tap on an ntfy notification opens purpie://open: it brings the app to the front and carries
+                 nothing (MainActivity reads no data from it). singleTask: it never opens a second copy. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="purpie" android:host="open" />
             </intent-filter>
         </activity>
         <!-- Hands a private, temporary copy of a file to the app that opens or receives it (read-only). -->

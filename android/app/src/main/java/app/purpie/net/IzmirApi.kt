@@ -101,9 +101,16 @@ class IzmirApi(
     private val http: OkHttpClient = shared, // HTTP client (tests pass their own)
     private val token: String? = null, // before pairing, when Izmir has a passphrase: the token derived from it
 ) {
+    @Volatile
+    var notifications = false // this Hermes has notifications through ntfy on (from the last profile list)
+        private set
+
     companion object {
         /** The Izmir protocol this app speaks (sent on every call as X-Izmir-Protocol). */
         const val PROTOCOL = 1
+
+        /** This app's id in Izmir's fixed list of clients: it selects the ntfy notification's title, text and tap link. */
+        const val CLIENT_ID = "purpie"
 
         /** Lenient JSON shared by the client and payload parsing. */
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
@@ -332,7 +339,33 @@ class IzmirApi(
     }
 
     /** Profiles this Hermes serves right now. */
-    suspend fun profiles(): List<ProfileOut> = json.decodeFromString<ProfilesOut>(call("GET", "/v1/profiles")).profiles
+    suspend fun profiles(): List<ProfileOut> {
+        val out = json.decodeFromString<ProfilesOut>(call("GET", "/v1/profiles"))
+        notifications = out.notifications
+        return out.profiles
+    }
+
+    /**
+     * Turn this phone's ntfy notifications on at this Hermes: what the ntfy app subscribes to (this phone's own
+     * topic), or null when the Hermes has them off. Asking again gives the same topic.
+     */
+    suspend fun notificationsOn(): NtfyOut? {
+        val body = buildJsonObject { put("client", CLIENT_ID); put("platform", "android") }.toString()
+        return try {
+            json.decodeFromString<NotificationsOut>(call("PUT", "/v1/notifications", body.toRequestBody(jsonType))).ntfy
+        } catch (e: ApiException) {
+            if (e.code == 409) null else throw e
+        }
+    }
+
+    /** Turn this phone's ntfy notifications off at this Hermes: Izmir forgets its topic and posts nothing to it. */
+    suspend fun notificationsOff() {
+        call("DELETE", "/v1/notifications")
+    }
+
+    /** Ask Izmir to post the normal notification to this phone's topic now (at most one per minute). */
+    suspend fun notificationsTest(): NotificationsTestOut =
+        json.decodeFromString(call("POST", "/v1/notifications/test", "{}".toRequestBody(jsonType)))
 
     /** Path prefix of one profile. */
     private fun p(profile: String) = "/v1/p/$profile"
@@ -379,10 +412,6 @@ class IzmirApi(
         if (code !in 200..299) throw ApiException(code, errorText(code, String(blob)))
         IzmirCrypto.unsealFile(key, fileId, blob)
     }
-
-    /** What the ntfy app subscribes to for this profile's notifications; null when the profile sends none. */
-    suspend fun notifications(profile: String): NtfyOut? =
-        json.decodeFromString<NotificationsOut>(call("GET", "${p(profile)}/notifications")).ntfy
 
     /** The profile's slash commands. */
     suspend fun commands(profile: String): List<Command> =

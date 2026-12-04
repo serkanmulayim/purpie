@@ -22,7 +22,6 @@ struct ProfileUi: Equatable, Identifiable {
     var problem: String? = nil // why it is offline, if known
     var commands: [Command] = [] // slash commands
     var voice = false // offer voice messages (record button)
-    var ntfy = false // this profile sends ntfy notifications
     var everOnline = false // reached at least once since the app started
     var downSince: Double? = nil // when it stopped answering after having answered (epoch s), nil while fine
     var restarting = false // Hermes said it is shutting down or restarting, and is not back yet
@@ -37,9 +36,13 @@ struct ProfileUi: Equatable, Identifiable {
 }
 
 /// One Hermes's ntfy subscription as Settings shows it.
-struct NtfyUi: Equatable {
+struct NtfyUi: Equatable, Identifiable {
+    let id: String // the Hermes's local id
     let server: String // the Hermes's name
-    let subscription: NtfySubscription // what the ntfy app subscribes to
+    let subscription: NtfySubscription // what the ntfy app subscribes to (this device's own topic)
+    var test: String? = nil // result of the last "Send a test notification"; nil before one
+
+    static let sent = "Sent. The ntfy app shows it in a moment." // after a test the ntfy server took
 }
 
 /// A paired server (one Hermes deployment) as the UI shows it.
@@ -55,6 +58,7 @@ struct ServerUi: Equatable, Identifiable {
     var postQuantum = false // this pairing is post-quantum
     var pqOffered = false // this Hermes pairs in post-quantum mode (from its health answer)
     var pqNoticeClosed: String? = nil // PqNotice.stamp under which the "pair again for PQC" notice was closed
+    var ntfy = false // this Hermes has notifications through ntfy on (experimental)
 
     /// The Settings line about post-quantum cryptography (PQC) in this pairing; [supported]: this system can
     /// pair that way (iOS 26 or newer).
@@ -98,6 +102,7 @@ final class AppModel {
     var selectedServerId: String? // Hermes shown on Home (remembered)
     var notify = NotifyPrefs() // notification choices
     var ntfy: [NtfyUi]? // what the ntfy app subscribes to, per Hermes (Settings); nil until read
+    private var ntfyCleared: Set<String> = [] // servers told "ntfy off" in this run
     var palette: ChatPalette = .dark // the app's color design
     var chats: [String: ServerChats] = [:] // chatKey(server, profile) → its conversations and messages
     var typing: [String: Set<String>] = [:] // chatKey(server, profile) → conversations where Hermes types
@@ -519,25 +524,57 @@ final class AppModel {
     /// its notifications itself).
     func setNotify(_ n: NotifyPrefs) {
         let ownChanged = n.replies != notify.replies || n.approvals != notify.approvals || n.background != notify.background
+        let ntfyWentOff = notify.ntfy && !n.ntfy
         notify = n
         prefs.notify = n
+        if ntfyWentOff { ntfyOff() }
         if ownChanged && (n.replies || n.approvals) { Notifier.requestPermission() }
         Notifier.schedule(n.background)
     }
 
-    /// Read from every reachable Hermes what the ntfy app subscribes to (Settings → Notify through ntfy): one row per
-    /// server and topic. Profiles without ntfy, unreachable servers and answers of an unexpected form give no row.
+    /// Turn this device's ntfy notifications on at every reachable Hermes that has them (Settings → Notify through
+    /// ntfy) and show what the ntfy app subscribes to: one row per Hermes, each with this device's own topic there.
+    /// A Hermes without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
+    /// the same topics, so this is also how Settings reads them.
     func loadNtfy() async {
         var rows: [NtfyUi] = []
-        for server in servers {
-            guard let api = apis[server.id] else { continue }
-            for profile in server.profiles where profile.ntfy {
-                guard let sub = try? await api.notifications(profile: profile.id),
-                      !rows.contains(where: { $0.subscription.url == sub.url && $0.subscription.topic == sub.topic }) else { continue }
-                rows.append(NtfyUi(server: server.name, subscription: sub))
-            }
+        for server in servers where server.ntfy {
+            guard let api = apis[server.id], let sub = try? await api.notificationsOn() else { continue }
+            ntfyCleared.remove(server.id)
+            let old = ntfy?.first { $0.id == server.id && $0.subscription == sub }
+            rows.append(NtfyUi(id: server.id, server: server.name, subscription: sub, test: old?.test))
         }
-        ntfy = rows
+        if notify.ntfy { ntfy = rows }
+    }
+
+    /// The switch went off: every reachable Hermes forgets this device's topic, and Settings shows none.
+    private func ntfyOff() {
+        ntfy = nil
+        ntfyCleared = []
+        for server in servers { clearNtfy(server.id) }
+    }
+
+    /// With the switch off, tell one Hermes that has ntfy on to forget this device's topic: once per app run, so a
+    /// Hermes that was unreachable when the switch went off is told the next time it answers.
+    private func clearNtfy(_ serverId: String) {
+        guard loaded, !notify.ntfy, let api = apis[serverId], servers.first(where: { $0.id == serverId })?.ntfy == true,
+              ntfyCleared.insert(serverId).inserted else { return }
+        Task {
+            do { try await api.notificationsOff() } catch { self.ntfyCleared.remove(serverId) }
+        }
+    }
+
+    /// Ask one Hermes to post the normal notification to this device's topic now, and show what it answered.
+    func testNtfy(_ serverId: String) async {
+        guard let api = apis[serverId] else { return }
+        let text: String
+        do {
+            let out = try await api.notificationsTest()
+            text = out.sent ? NtfyUi.sent : "Not sent: \(out.problem.isEmpty ? "Hermes gave no reason" : out.problem)."
+        } catch {
+            text = "Not sent: \(error.localizedDescription)"
+        }
+        if let i = ntfy?.firstIndex(where: { $0.id == serverId }) { ntfy?[i].test = text }
     }
 
     /// Open one chat (from a notification tap).
@@ -656,11 +693,12 @@ final class AppModel {
             self.prefs.servers = self.saved
             guard let api = self.makeApi(server, url: clean) else { throw NetError("Could not store the keys.") }
             self.apis[server.id] = api
-            let profiles = (try? await api.profiles()) ?? []
+            let list = try? await api.profileList()
             var row = self.toUi(server)
             row.online = true
             row.pqOffered = pairing.pqFingerprint != nil
-            row.profiles = profiles.map { ProfileUi(id: $0.id, name: $0.name, voice: $0.voice, ntfy: $0.ntfy) }
+            row.ntfy = list?.notifications ?? false
+            row.profiles = (list?.profiles ?? []).map { ProfileUi(id: $0.id, name: $0.name, voice: $0.voice) }
             self.servers = self.servers.filter { $0.id != server.id } + [row]
             self.selectServer(server.id)
             if self.foreground { self.startSync(only: server.id) }
@@ -691,9 +729,12 @@ final class AppModel {
     func forgetServer(_ serverId: String) {
         task {
             self.stopServer(serverId)
+            // Best effort: Izmir forgets this device's ntfy topic before the device forgets its keys.
+            if self.servers.first(where: { $0.id == serverId })?.ntfy == true { try? await self.apis[serverId]?.notificationsOff() }
             if let s = self.saved.first(where: { $0.id == serverId }) { self.deleteDeviceKeys(s) }
             await self.dropServerData(serverId)
             self.apis[serverId] = nil
+            self.ntfyCleared.remove(serverId)
             self.sessions.removeValue(forKey: serverId)?.close()
             self.saved = self.saved.filter { $0.id != serverId }
             self.prefs.servers = self.saved
@@ -902,7 +943,7 @@ final class AppModel {
             guard !clean.isEmpty else { throw NetError("Enter a name for the profile.") }
             guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
             _ = try await api.renameProfile(profile: profile, name: clean)
-            self.applyProfiles(serverId, try await api.profiles())
+            self.applyProfiles(serverId, try await api.profileList())
         }
     }
 
@@ -911,7 +952,7 @@ final class AppModel {
         task {
             guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
             try await api.removeProfile(profile: profile)
-            self.applyProfiles(serverId, try await api.profiles())
+            self.applyProfiles(serverId, try await api.profileList())
         }
     }
 
@@ -1022,7 +1063,7 @@ final class AppModel {
             guard let api = apis[serverId] else { return }
             do {
                 let health = try await api.healthInfo() // throws when this app and that Izmir cannot talk
-                applyProfiles(serverId, try await api.profiles())
+                applyProfiles(serverId, try await api.profileList())
                 updateServer(serverId) {
                     $0.online = true; $0.problem = nil; $0.unauthorized = false; $0.notice = health.compat.notice
                     $0.pqOffered = health.postQuantum
@@ -1056,19 +1097,21 @@ final class AppModel {
     }
 
     /// Show the server's current profiles; start loops for new ones and stop loops of removed ones.
-    private func applyProfiles(_ serverId: String, _ list: [ProfileOut]) {
+    private func applyProfiles(_ serverId: String, _ out: ProfilesOut) {
+        let list = out.profiles
         let ids = Set(list.map(\.id))
         let rows = list.map { ($0.id, $0.name) }
         Task.detached { [cache = self.cache] in cache.saveProfiles(server: serverId, profiles: rows) }
         updateServer(serverId) { s in
+            s.ntfy = out.notifications
             s.profiles = list.map { p in
                 var row = s.profile(p.id) ?? ProfileUi(id: p.id, name: p.name)
                 row.name = p.name
                 row.voice = p.voice
-                row.ntfy = p.ntfy
                 return row
             }
         }
+        clearNtfy(serverId)
         for key in profileTasks.keys where key.hasPrefix("\(serverId)/") && !ids.contains(String(key.dropFirst(serverId.count + 1))) {
             profileTasks.removeValue(forKey: key)?.cancel()
         }

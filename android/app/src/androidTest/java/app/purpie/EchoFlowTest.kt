@@ -5,6 +5,8 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -254,29 +256,58 @@ class EchoFlowTest : EchoTestCase() {
     }
 
     /**
-     * Settings: "Notify through ntfy" shows what Izmir says to subscribe to in the ntfy app (the echo gateway has
-     * ntfy turned on, see e2e.sh), opens the ntfy app at that server and topic, and stays on after a restart.
+     * Settings: the switch "Notify through ntfy" asks Izmir for this phone's own topic (the echo gateway has the
+     * notifications on without an ntfy program, see e2e.sh). The server and topic can be copied, the button opens
+     * the ntfy app at exactly that server and topic, the test says why nothing was sent, the topic is the same
+     * after a restart, and turning the switch off makes Izmir forget it: on again gives a new topic.
      */
     @Test
     fun ntfySettings() {
+        val server = "https://purpie-e2e.example.ts.net:8443"
         launch()
         pairByHand()
         tapIcon("Settings")
-        tap("Notify through ntfy")
-        waitForText("Server: https://ntfy.example.test:8443")
-        waitForText("Topic: purpie-e2e")
-        waitForText("User: phone")
-        waitForText("Password: e2e-password")
+        tap(NTFY_SWITCH)
+        waitForText("Server: $server")
+        val topic = ntfyTopic()
+        assertTrue("not a topic Izmir makes: $topic", Regex("^izmir-[a-z0-9]{12}$").matches(topic))
+        tap("Copy topic")
+        assertEquals(topic, clipboardText())
+        tap("Copy server")
+        assertEquals(server, clipboardText())
         Intents.intending(hasAction(Intent.ACTION_VIEW)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
         tap("Open in ntfy")
         Intents.intended(allOf(hasAction(Intent.ACTION_VIEW),
-            hasData(Uri.parse("ntfy://ntfy.example.test:8443/purpie-e2e?display=Purpie"))))
+            hasData(Uri.parse("ntfy://purpie-e2e.example.ts.net:8443/$topic?display=Purpie"))))
+        tap("Send a test notification")
+        waitForText("Not sent: no ntfy program at") // Izmir's own reason reaches the person
         relaunch()
         waitForHome()
         tapIcon("Settings")
-        waitForText("Topic: purpie-e2e")
-        tap("Notify through ntfy") // off again: the details go away
-        waitGone(textWith("Topic: purpie-e2e"))
+        waitForText("Topic: $topic") // still on, and the same topic
+        tap(NTFY_SWITCH) // off: the details go away and Izmir forgets the topic
+        waitGone(textWith("Topic: izmir-"))
+        tap(NTFY_SWITCH)
+        waitForText("Topic: izmir-")
+        assertFalse("Izmir kept the topic of a phone that turned its notifications off", ntfyTopic() == topic)
+    }
+
+    /** A tap on an ntfy notification (the link purpie://open) brings the paired app to the front, on Home. */
+    @Test
+    fun ntfyTapLinkOpensTheApp() {
+        launch()
+        pairByHand()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // What Android finds for the link: only Purpie's own activity.
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("purpie://open")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val found = context.packageManager.queryIntentActivities(link.setPackage(context.packageName), 0)
+        assertEquals(listOf(MainActivity::class.java.name), found.map { it.activityInfo.name })
+        // Opened with extras that name a chat (as another app could send them): they are not read.
+        context.startActivity(link.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Notifications.EXTRA_SERVER, "x").putExtra(Notifications.EXTRA_PROFILE, "default")
+            .putExtra(Notifications.EXTRA_CONVERSATION, "c1"))
+        waitForHome()
+        assertTrue(shows(profileRow))
     }
 
     /** Hermes restarts: the chat says "Back online" when it answers again, and a new message is echoed. */
@@ -395,6 +426,21 @@ class EchoFlowTest : EchoTestCase() {
         waitForText("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024")
     }
 
+    /** This phone's ntfy topic as Settings shows it now. */
+    private fun ntfyTopic(): String = wait(textStartsWith("Topic: izmir-")).fetchSemanticsNode().config
+        .getOrNull(SemanticsProperties.Text).orEmpty().first { it.text.startsWith("Topic: ") }.text.removePrefix("Topic: ")
+
+    /** What the clipboard holds now. */
+    private fun clipboardText(): String {
+        var text = ""
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val clipboard = InstrumentationRegistry.getInstrumentation().targetContext
+                .getSystemService(android.content.ClipboardManager::class.java)
+            text = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+        }
+        return text
+    }
+
     /** From Home: Settings, then the page of the paired Hermes. */
     private fun openServerSettings() {
         tapIcon("Settings")
@@ -416,5 +462,6 @@ class EchoFlowTest : EchoTestCase() {
 
     companion object {
         const val FILE_TEXT = "Purpie test file\n" // content of the file sent in fileRoundTrip
+        const val NTFY_SWITCH = "Notify through ntfy (experimental)" // the switch in Settings
     }
 }

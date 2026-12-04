@@ -59,7 +59,18 @@ public struct ProfileOut: Equatable, Sendable {
     public let id: String // id in URLs ("default" for the main profile)
     public let name: String // shown in the app
     public let voice: Bool // the app may offer voice messages
-    public var ntfy = false // this profile sends ntfy notifications (`hermes izmir ntfy on`)
+}
+
+/// GET /v1/profiles: the profiles and what holds for the whole Hermes.
+public struct ProfilesOut: Equatable, Sendable {
+    public let profiles: [ProfileOut] // profiles this Hermes serves right now
+    public let notifications: Bool // this Hermes has notifications through ntfy on (`hermes izmir ntfy on`)
+}
+
+/// POST /v1/notifications/test.
+public struct NotificationsTestOut: Equatable, Sendable {
+    public let sent: Bool // the ntfy server took the notification
+    public let problem: String // why not, in Izmir's words ("" when sent)
 }
 
 /// One slash command.

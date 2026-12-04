@@ -48,8 +48,9 @@ from outside an app store until that protection is turned off. The phone reaches
 - Stop Hermes, send (stays Sending), start Hermes: it is delivered by itself.
 - Turn on background notifications, leave the app before a reply: it arrives as a notification that opens the chat.
 - Notifications through ntfy ([configure Hermes and the ntfy server](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/notifications.md)):
-  Settings → Notify through ntfy shows the server, topic and account; subscribe in the ntfy app, close Purpie, and
-  `hermes send --to izmir "hi"` on the Hermes machine shows "You have messages in Purpie".
+  Settings → Notify through ntfy (experimental) shows the server and this phone's topic. Android: **Open in ntfy**
+  subscribes; iPhone: copy both into the ntfy app ("Use another server"). **Send a test notification** shows
+  "You have messages in Purpie"; a tap on it opens Purpie. Turning the switch off and on gives a new topic.
 
 ## 4. Troubleshooting
 
@@ -97,7 +98,17 @@ texts); Izmir and both apps run that same list. Key delivery, key rotation, pair
 tested per app in both pairing modes (`KeyringTest.kt`, `KeyringTests.swift`). The API tests of both apps check that
 what a person wrote leaves the app sealed (message text, file content, file name, caption and key, chat title) and
 opens only as the message or title it belongs to; ids, a profile's name and the value of a tapped card button are plain
-by design. After a protocol change in Izmir, copy
+by design.
+
+The tests of the notifications through ntfy (experimental) have their own folders:
+`android/app/src/test/java/app/purpie/notifications/` and `ios/PurpieKit/Tests/PurpieKitTests/Notifications/`. They
+check that only an https address and a topic of Izmir's form are used, that only the exact link `purpie://open` is
+the tap link, and the switch (on, off, test, every refusal) against a fake Izmir that checks signatures. End to end
+(`ntfySettings`, `ntfyTapLinkOpensTheApp` and the iOS tests of the same names), the echo gateway has the
+notifications on without an ntfy program, so nothing is posted anywhere. Izmir's own notification tests start a real
+ntfy server.
+
+After a protocol change in Izmir, copy
 its `tests/vectors.json` over that file and over the iOS copy
 (`ios/PurpieKit/Tests/PurpieKitTests/Resources/izmir-vectors.json`, which GitHub checks is identical) first. Izmir's own tests: [Izmir testing](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/testing.md).
 

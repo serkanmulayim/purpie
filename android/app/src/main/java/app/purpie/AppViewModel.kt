@@ -87,7 +87,6 @@ data class ProfileUi(
     val problem: String? = null, // why it is offline, if known
     val commands: List<Command> = emptyList(), // slash commands
     val voice: Boolean = false, // offer voice messages (record button)
-    val ntfy: Boolean = false, // this profile sends ntfy notifications
     val everOnline: Boolean = false, // reached at least once since the app started
     val downSince: Long? = null, // when it stopped answering after having answered (ms), null while fine
     val restarting: Boolean = false, // Hermes said it is shutting down or restarting, and is not back yet
@@ -97,6 +96,9 @@ data class ProfileUi(
 /** This profile stopped answering: remember since when, if it had answered before (not on the first try). */
 fun ProfileUi.offline(problem: String?): ProfileUi = copy(online = false, problem = problem,
     downSince = downSince ?: if (everOnline) System.currentTimeMillis() else null)
+
+/** What Settings says after a test notification that the ntfy server took. */
+const val NTFY_SENT = "Sent. The ntfy app shows it in a moment."
 
 /** Start of the Settings line of a pairing without post-quantum cryptography. */
 private const val NO_PQC = "This pairing does not use post-quantum cryptography (PQC); it uses P-256."
@@ -115,6 +117,7 @@ data class ServerUi(
     val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
     val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
     val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
+    val ntfy: Boolean = false, // this Hermes has notifications through ntfy on (experimental)
 ) {
     /** The Settings line about post-quantum cryptography (PQC) in this pairing; [sdk]: this phone's API level. */
     fun postQuantumLine(sdk: Int): String = when {
@@ -138,8 +141,10 @@ data class ServerUi(
 
 /** One Hermes's ntfy subscription as Settings shows it. */
 data class NtfyUi(
+    val serverId: String, // the Hermes's local id
     val server: String, // the Hermes's name
-    val subscription: NtfySubscription, // what the ntfy app subscribes to
+    val subscription: NtfySubscription, // what the ntfy app subscribes to (this phone's own topic)
+    val test: String? = null, // result of the last "Send a test notification"; null before one
 )
 
 /** Whole UI state. */
@@ -220,6 +225,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var saved: List<SavedServer> = emptyList() // servers as stored
     private val apis = mutableMapOf<String, IzmirApi>() // server id → client
+    private val ntfyCleared = java.util.Collections.synchronizedSet(mutableSetOf<String>()) // servers told "ntfy off" in this run
     private val cursors = mutableMapOf<String, Long>() // chatKey → sync cursor
     private val boots = mutableMapOf<String, String>() // chatKey → Izmir's boot id at the last sync (a change = restart)
     private val serverJobs = mutableMapOf<String, Job>() // server id → profile-list loop
@@ -527,6 +533,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(notify = n) }
         viewModelScope.launch {
             prefs.saveNotify(n)
+            if (before.ntfy && !n.ntfy) ntfyOff()
             val app = getApplication<Application>()
             when {
                 !n.background -> NotifierService.stop(app)
@@ -539,24 +546,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Read from every reachable Hermes what the ntfy app subscribes to (Settings → Notify through ntfy): one row per
-     * server and topic. Profiles without ntfy, unreachable servers and answers of an unexpected form give no row.
+     * Turn this phone's ntfy notifications on at every reachable Hermes that has them (Settings → Notify through
+     * ntfy) and show what the ntfy app subscribes to: one row per Hermes, each with this phone's own topic there.
+     * A Hermes without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
+     * the same topics, so this is also how Settings reads them.
      */
     fun loadNtfy() {
         viewModelScope.launch {
             val rows = mutableListOf<NtfyUi>()
-            for (server in _state.value.servers) {
+            for (server in _state.value.servers.filter { it.ntfy }) {
                 val api = apis[server.id] ?: continue
-                for (profile in server.profiles.filter { it.ntfy }) {
-                    val sub = withContext(Dispatchers.IO) {
-                        runCatching { NtfySubscription.of(api.notifications(profile.id)) }.getOrNull()
-                    } ?: continue
-                    if (rows.none { it.subscription.url == sub.url && it.subscription.topic == sub.topic }) {
-                        rows += NtfyUi(server.name, sub)
-                    }
-                }
+                val sub = withContext(Dispatchers.IO) {
+                    runCatching { NtfySubscription.of(api.notificationsOn()) }.getOrNull()
+                } ?: continue
+                ntfyCleared -= server.id
+                val old = _state.value.ntfy?.firstOrNull { it.serverId == server.id && it.subscription == sub }
+                rows += NtfyUi(server.id, server.name, sub, old?.test)
             }
-            _state.update { it.copy(ntfy = rows) }
+            if (_state.value.notify.ntfy) _state.update { it.copy(ntfy = rows) }
+        }
+    }
+
+    /** The switch went off: every reachable Hermes forgets this phone's topic, and Settings shows none. */
+    private suspend fun ntfyOff() {
+        _state.update { it.copy(ntfy = null) }
+        ntfyCleared.clear()
+        _state.value.servers.forEach { clearNtfy(it.id) }
+    }
+
+    /**
+     * With the switch off, tell one Hermes that has ntfy on to forget this phone's topic: once per app run, so a
+     * Hermes that was unreachable when the switch went off is told the next time it answers.
+     */
+    private fun clearNtfy(serverId: String) {
+        if (_state.value.notify.ntfy || !_state.value.loaded) return
+        val api = apis[serverId] ?: return
+        if (!api.notifications || !ntfyCleared.add(serverId)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (runCatching { api.notificationsOff() }.isFailure) ntfyCleared -= serverId
+        }
+    }
+
+    /** Ask one Hermes to post the normal notification to this phone's topic now, and show what it answered. */
+    fun testNtfy(serverId: String) {
+        val api = apis[serverId] ?: return
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching { api.notificationsTest() }.fold(
+                    { if (it.sent) NTFY_SENT else "Not sent: " + it.problem.ifEmpty { "Hermes gave no reason" } + "." },
+                    { "Not sent: " + (it.message ?: "Hermes did not answer") })
+            }
+            _state.update { s -> s.copy(ntfy = s.ntfy?.map { if (it.serverId == serverId) it.copy(test = text) else it }) }
         }
     }
 
@@ -669,7 +709,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val api = makeApi(server, clean) ?: throw IllegalStateException("Could not store the keys.")
         apis[server.id] = api
         val profiles = runCatching { api.profiles() }.getOrDefault(emptyList())
-        val row = server.toUi().copy(online = true, pqOffered = pairing.pqFingerprint != null, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice, ntfy = p.ntfy) })
+        val row = server.toUi().copy(online = true, pqOffered = pairing.pqFingerprint != null, ntfy = api.notifications, profiles = profiles.map { p -> ProfileUi(p.id, p.name, voice = p.voice) })
         _state.update { s -> s.copy(servers = s.servers.filterNot { it.id == server.id } + row) }
         selectServer(server.id)
         if (foreground) startSync(server.id)
@@ -702,9 +742,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Forget a server on this phone (this device stays paired until `hermes izmir revoke`). */
     fun forgetServer(serverId: String) = task {
         stopServer(serverId)
+        // Best effort: Izmir forgets this phone's ntfy topic before the phone forgets its keys.
+        apis[serverId]?.takeIf { it.notifications }?.let { api -> withContext(Dispatchers.IO) { runCatching { api.notificationsOff() } } }
         saved.firstOrNull { it.id == serverId }?.let(::deleteDeviceKeys)
         dropServerData(serverId)
         apis.remove(serverId)
+        ntfyCleared -= serverId
         cursors.keys.removeAll { it.startsWith("$serverId/") }
         saved = saved.filterNot { it.id == serverId }
         prefs.saveServers(saved)
@@ -1064,13 +1107,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = list.map { it.id }.toSet()
         viewModelScope.launch(Dispatchers.IO) { cache.saveProfiles(serverId, list.map { it.id to it.name }) }
         updateServer(serverId) { s ->
-            s.copy(profiles = list.map { p ->
-                s.profile(p.id)?.copy(name = p.name, voice = p.voice, ntfy = p.ntfy)
-                    ?: ProfileUi(p.id, p.name, voice = p.voice, ntfy = p.ntfy)
+            s.copy(ntfy = apis[serverId]?.notifications ?: s.ntfy, profiles = list.map { p ->
+                s.profile(p.id)?.copy(name = p.name, voice = p.voice)
+                    ?: ProfileUi(p.id, p.name, voice = p.voice)
             })
         }
         profileJobs.keys.filter { it.startsWith("$serverId/") && it.substringAfter('/') !in ids }
             .forEach { profileJobs.remove(it)?.cancel() }
+        clearNtfy(serverId)
         ids.forEach { id ->
             val key = chatKey(serverId, id)
             if (profileJobs[key]?.isActive != true) profileJobs[key] = viewModelScope.launch { profileLoop(serverId, id) }

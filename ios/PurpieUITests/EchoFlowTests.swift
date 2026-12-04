@@ -212,29 +212,62 @@ final class EchoFlowTests: EchoTestCase {
         snap("light-after-restart")
     }
 
-    /// Settings: "Notify through ntfy" shows what Izmir says to subscribe to in the ntfy app (the echo gateway has ntfy
-    /// turned on, see e2e.sh) and stays on after a restart. Without the ntfy app, "Open in ntfy" says so.
+    /// Settings: the switch "Notify through ntfy" asks Izmir for this device's own topic (the echo gateway has the
+    /// notifications on without an ntfy program, see e2e.sh). Server and topic can be copied, the test says why
+    /// nothing was sent, the topic is the same after a restart, and turning the switch off makes Izmir forget it:
+    /// on again gives a new topic. There is no "Open in ntfy" on iOS.
     func testNtfySettings() {
         launchFresh()
         pairByHand()
         app.buttons["settings"].tap()
-        let toggle = wait(app.switches["notify-ntfy"])
-        for _ in 0..<8 where !toggle.isHittable { app.swipeUp() }
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-        waitForText("Server: https://ntfy.example.test:8443")
-        waitForText("Topic: purpie-e2e")
-        waitForText("User: phone")
-        waitForText("Password: e2e-password")
+        flipNtfySwitch()
+        waitForText("Server: https://purpie-e2e.example.ts.net:8443")
+        let topic = ntfyTopic()
+        XCTAssertNotNil(topic.range(of: "^izmir-[a-z0-9]{12}$", options: .regularExpression), "not a topic Izmir makes: \(topic)")
+        XCTAssertFalse(app.buttons["Open in ntfy"].exists)
         snap("ntfy")
-        let open = app.buttons["Open in ntfy"]
-        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
-        open.tap()
-        waitForAnyText("The ntfy app is not installed")
-        app.alerts.buttons.firstMatch.tap()
+        let copy = app.buttons["Copy topic"]
+        for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
+        copy.tap()
+        waitForAnyText("Copied")
+        let test = app.buttons["Send a test notification"]
+        for _ in 0..<4 where !test.isHittable { app.swipeUp() }
+        test.tap()
+        waitForText("Not sent: no ntfy program at") // Izmir's own reason reaches the person
         relaunch()
         waitForHome()
         app.buttons["settings"].tap()
-        waitForText("Topic: purpie-e2e")
+        waitForText("Topic: \(topic)") // still on, and the same topic
+        flipNtfySwitch() // off: the details go away and Izmir forgets the topic
+        let shown = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: izmir-")).firstMatch
+        XCTAssertTrue(shown.waitForNonExistence(timeout: 10 * scale), "the topic is still shown")
+        flipNtfySwitch()
+        XCTAssertNotEqual(ntfyTopic(), topic, "Izmir kept the topic of a device that turned its notifications off")
+    }
+
+    /// A tap on an ntfy notification (the link purpie://open) brings the paired app to the front, on Home.
+    func testNtfyTapLinkOpensTheApp() {
+        launchFresh()
+        pairByHand()
+        XCUIDevice.shared.press(.home)
+        XCUIDevice.shared.system.open(URL(string: "purpie://open")!)
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if ask.waitForExistence(timeout: 3) { ask.tap() } // iOS may ask before it opens another app's link
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15 * scale), "the link did not open Purpie")
+        waitForHome()
+    }
+
+    /// Flip the ntfy switch in Settings (scrolling to it first).
+    private func flipNtfySwitch() {
+        let toggle = wait(app.switches["notify-ntfy"])
+        for _ in 0..<8 where !toggle.isHittable { app.swipeUp() }
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
+    /// This device's ntfy topic as Settings shows it now.
+    private func ntfyTopic() -> String {
+        let text = wait(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: izmir-")).firstMatch)
+        return String(text.label.dropFirst("Topic: ".count))
     }
 
     /// Hermes restarts: the chat says it is not reachable while it is down, then "Back online" (a new boot id).

@@ -234,9 +234,9 @@ struct SettingsScreen: View {
             NotifyRow(title: "Approvals and questions", note: "Notify when Hermes waits for your answer", on: model.notify.approvals) {
                 var n = model.notify; n.approvals = $0; model.setNotify(n)
             }
-            NotifyRow(title: "Notify through ntfy",
-                      note: "Shows \"You have messages in Purpie\" while Purpie is closed, at once. Needs the ntfy app on " +
-                        "this device, and ntfy turned on in Hermes (hermes izmir ntfy on).",
+            NotifyRow(title: "Notify through ntfy (experimental)",
+                      note: "Shows \"You have messages in Purpie\" while Purpie is closed, at once. Needs the ntfy app and " +
+                        "Tailscale on this device, and ntfy turned on in Hermes (hermes izmir ntfy on).",
                       on: model.notify.ntfy) { var n = model.notify; n.ntfy = $0; model.setNotify(n) }
                 .accessibilityIdentifier("notify-ntfy")
             if model.notify.ntfy { NtfyDetails() }
@@ -301,10 +301,10 @@ struct ServerSettingsScreen: View {
     }
 }
 
-/// What to subscribe to in the ntfy app, read from each Hermes, with a button that opens the ntfy app.
+/// Per Hermes: this device's ntfy server and topic with copy buttons, how to subscribe, and a test. iOS has no link
+/// that makes the ntfy app subscribe, so the values are copied into it by hand.
 struct NtfyDetails: View {
     @Environment(AppModel.self) private var model // app state
-    @Environment(\.openURL) private var openURL // opens the ntfy app
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -313,34 +313,44 @@ struct NtfyDetails: View {
                     Note(text: "No reachable Hermes sends ntfy notifications. On the Hermes machine: hermes izmir ntfy on, " +
                          "then hermes gateway restart.")
                 }
-                ForEach(rows, id: \.subscription.link) { row in
+                ForEach(rows) { row in
                     let sub = row.subscription
-                    PlainNote(text: "\(row.server): subscribe in the ntfy app to")
-                    Group {
-                        PlainNote(text: "Server: \(sub.url)")
-                        PlainNote(text: "Topic: \(sub.topic)")
-                        if !sub.user.isEmpty {
-                            PlainNote(text: "User: \(sub.user)")
-                            PlainNote(text: "Password: \(sub.password)")
-                        }
-                    }
-                    .textSelection(.enabled)
-                    Button("Open in ntfy") {
-                        guard let link = URL(string: sub.link) else { return }
-                        openURL(link) { opened in
-                            if !opened { model.showError("The ntfy app is not installed on this device, or it does not open this link: subscribe there by hand.") }
-                        }
-                    }
-                    .buttonStyle(OutlineButtonStyle()).padding(.horizontal, 16).padding(.vertical, 4)
+                    PlainNote(text: "\(row.server): in the ntfy app tap +, turn on \"Use another server\", and enter")
+                    CopyRow(label: "Server", value: sub.url)
+                    CopyRow(label: "Topic", value: sub.topic)
+                    Button("Send a test notification") { Task { await model.testNtfy(row.id) } }
+                        .buttonStyle(OutlineButtonStyle()).padding(.horizontal, 16).padding(.vertical, 4)
+                    if let test = row.test { PlainNote(text: "\(row.server): \(test)") }
                 }
-                if rows.contains(where: { !$0.subscription.user.isEmpty }) {
-                    Note(text: "In the ntfy app, add the user first (Settings → Manage users), then subscribe.")
+                if !rows.isEmpty {
+                    Note(text: "The topic belongs to this device only. Turning this off makes Hermes forget it.")
                 }
             } else {
-                Note(text: "Reading the ntfy settings from Hermes…")
+                Note(text: "Asking Hermes for this device's ntfy topic…")
             }
         }
-        .task(id: model.servers.map { s in "\(s.id):\(s.profiles.map { $0.ntfy })" }) { await model.loadNtfy() }
+        .task(id: model.servers.map { s in "\(s.id):\(s.ntfy)" }) { await model.loadNtfy() }
+    }
+}
+
+/// One value to type into another app, shown as plain text, with a button that copies it.
+struct CopyRow: View {
+    @Environment(AppModel.self) private var model // app state (the "Copied" notice)
+    @Environment(\.chat) private var c // colors
+    let label: String // what the value is
+    let value: String // the value
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: "\(label): \(value)").font(.footnote).foregroundStyle(c.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Copy \(label.lowercased())") {
+                UIPasteboard.general.string = value
+                model.showToast("Copied")
+            }
+            .font(.footnote)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 3)
     }
 }
 

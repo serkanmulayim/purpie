@@ -28,8 +28,13 @@ class MainActivity : ComponentActivity() {
         openFromNotification(intent)
     }
 
-    /** Go to the chat a notification points at. */
+    /**
+     * Go to the chat one of Purpie's own notifications points at. A link from outside (an ntfy notification's
+     * purpie://open, or anything another app sends with that scheme) only brings the app to the front: nothing of
+     * such an intent is read, so it cannot lead anywhere inside the app.
+     */
     private fun openFromNotification(intent: android.content.Intent?) {
+        if (intent?.data != null) return
         val server = intent?.getStringExtra(Notifications.EXTRA_SERVER) ?: return
         val profile = intent.getStringExtra(Notifications.EXTRA_PROFILE) ?: return
         val conversation = intent.getStringExtra(Notifications.EXTRA_CONVERSATION) ?: return

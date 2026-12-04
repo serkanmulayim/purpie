@@ -173,9 +173,6 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/p/default/files" && request.method == "POST" -> 200 to "{}"
             request.url.encodedPath == "/v1/p/default/conversations/c9" && request.method == "PATCH" -> 200 to "{}"
             request.url.encodedPath == "/v1/p/default/cards/m1/answer" -> 200 to cardAnswer()
-            request.url.encodedPath == "/v1/p/default/notifications" -> 200 to
-                """{"ntfy":{"url":"https://my-hermes.example.ts.net:8443","topic":"purpie-1a2b","user":"phone","password":"s3cret"}}"""
-            request.url.encodedPath == "/v1/p/quiet/notifications" -> 200 to """{"ntfy":null}"""
             request.url.encodedPath == "/v1/p/default" && request.method == "PATCH" ->
                 400 to """{"error":{"code":"bad_name","message":"name must be 1-40 characters."}}"""
             request.url.encodedPath == "/v1/p/gone" ->
@@ -233,21 +230,6 @@ class IzmirApiTest {
         oldIzmir = true
         val old = runCatching { api.renameProfile("work", "Office") }.exceptionOrNull() as ApiException
         assertEquals(IzmirApi.OLD_IZMIR, old.message)
-    }
-
-    /** The ntfy subscription is read with a signed request; a profile without notifications answers null. */
-    @Test
-    fun ntfySubscription() = runTest {
-        serve()
-        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
-        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
-        val out = api.notifications("default")
-        assertEquals("GET /v1/p/default/notifications", seen.last().method + " " + seen.last().url.encodedPath)
-        assertTrue(seen.last().headers["X-Izmir-Signature"] != null)
-        assertEquals(app.purpie.data.NtfySubscription("https://my-hermes.example.ts.net:8443", "purpie-1a2b", "phone", "s3cret"),
-            app.purpie.data.NtfySubscription.of(out))
-        assertEquals(null, api.notifications("quiet"))
-        assertEquals(false, api.profiles().single().ntfy) // an Izmir from before ntfy: the field is missing
     }
 
     /**

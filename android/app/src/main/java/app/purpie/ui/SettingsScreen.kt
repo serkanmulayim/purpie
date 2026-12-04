@@ -260,9 +260,9 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             vm.setNotify(state.notify.copy(replies = it)) }
         NotifyRow("Approvals and questions", "Notify when Hermes waits for your answer", state.notify.approvals) {
             vm.setNotify(state.notify.copy(approvals = it)) }
-        NotifyRow("Notify through ntfy", "Shows \"You have messages in Purpie\" while Purpie is closed, without a " +
-            "background connection. Needs the ntfy app on this phone, and ntfy turned on in Hermes " +
-            "(hermes izmir ntfy on).", state.notify.ntfy) { vm.setNotify(state.notify.copy(ntfy = it)) }
+        NotifyRow("Notify through ntfy (experimental)", "Shows \"You have messages in Purpie\" while Purpie is " +
+            "closed, without a background connection. Needs the ntfy app and Tailscale on this phone, and ntfy turned " +
+            "on in Hermes (hermes izmir ntfy on).", state.notify.ntfy) { vm.setNotify(state.notify.copy(ntfy = it)) }
         if (state.notify.ntfy) NtfyDetails(state, vm)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("About")
@@ -320,14 +320,14 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
     }
 }
 
-/** What to subscribe to in the ntfy app, read from each Hermes, with a button that opens the ntfy app. */
+/** Per Hermes: this phone's ntfy server and topic with copy buttons, a button that opens the ntfy app, and a test. */
 @Composable
 private fun NtfyDetails(state: UiState, vm: AppViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(state.servers.map { s -> s.id to s.profiles.map { it.ntfy } }) { vm.loadNtfy() }
+    androidx.compose.runtime.LaunchedEffect(state.servers.map { s -> s.id to s.ntfy }) { vm.loadNtfy() }
     val rows = state.ntfy
     if (rows == null) {
-        Note("Reading the ntfy settings from Hermes…")
+        Note("Asking Hermes for this phone's ntfy topic…")
         return
     }
     if (rows.isEmpty()) {
@@ -337,31 +337,38 @@ private fun NtfyDetails(state: UiState, vm: AppViewModel) {
     }
     rows.forEach { row ->
         val sub = row.subscription
-        androidx.compose.foundation.text.selection.SelectionContainer {
-            Column {
-                Note("${row.server}: subscribe in the ntfy app to")
-                Note("Server: ${sub.url}")
-                Note("Topic: ${sub.topic}")
-                if (sub.user.isNotEmpty()) {
-                    Note("User: ${sub.user}")
-                    Note("Password: ${sub.password}")
+        Note("${row.server}: subscribe in the ntfy app to")
+        CopyRow("Server", sub.url)
+        CopyRow("Topic", sub.topic)
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = {
+                try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(sub.link())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: android.content.ActivityNotFoundException) {
+                    vm.showError("The ntfy app is not installed on this phone.")
                 }
-            }
+            }) { Text("Open in ntfy") }
+            OutlinedButton(onClick = { vm.testNtfy(row.serverId) }) { Text("Send a test notification") }
         }
-        OutlinedButton(onClick = {
-            try {
-                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(sub.link())).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: android.content.ActivityNotFoundException) {
-                vm.showError("The ntfy app is not installed on this phone.")
-            }
-        }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("Open in ntfy") }
+        row.test?.let { Note("${row.server}: $it") }
     }
-    if (rows.any { it.subscription.user.isNotEmpty() }) {
-        Note("In the ntfy app, add the user first (Settings → Manage users), then subscribe.")
-    }
+    Note("The topic belongs to this phone only. Turning this off makes Hermes forget it.")
     if (state.notify.background) {
         Note("With \"Notify in the background\" on, Purpie shows the messages itself and ntfy sends nothing.")
+    }
+}
+
+/** One value to type into another app, with a button that copies it. */
+@Composable
+private fun CopyRow(label: String, value: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("$label: $value", modifier = Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = {
+            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+        }) { Text("Copy ${label.lowercase()}") }
     }
 }
 

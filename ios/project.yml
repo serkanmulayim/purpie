@@ -58,6 +58,9 @@ targets:
         NSPhotoLibraryUsageDescription: Purpie sends the photos you pick to your Hermes, end-to-end encrypted.
         NSLocalNetworkUsageDescription: Purpie connects to your Hermes on your local network.
         UIBackgroundModes: [fetch]
+        CFBundleURLTypes:
+          - CFBundleURLName: app.purpie.open
+            CFBundleURLSchemes: [purpie]
         BGTaskSchedulerPermittedIdentifiers: [app.purpie.refresh]
   PurpieUITests:
     type: bundle.ui-testing
