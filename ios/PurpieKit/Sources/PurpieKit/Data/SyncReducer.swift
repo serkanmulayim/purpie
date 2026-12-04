@@ -73,6 +73,17 @@ public struct ServerChats: Equatable, Sendable {
         return put(item)
     }
 
+    /// File ids of voice recordings that [events] replace with their text (a message event of type transcript for
+    /// a message shown here as a voice file): the device's copies of them are no longer needed.
+    public func replacedRecordings(_ events: [Event]) -> [String] {
+        events.compactMap { e in
+            guard e.kind == "message", e.data["type"]?.string == "transcript" else { return nil }
+            let old = messages[e.data["conversation_id"]?.string ?? ""]?[e.data["id"]?.string ?? ""]
+            guard let file = old?.file, file.voice, !file.fileId.isEmpty else { return nil }
+            return file.fileId
+        }
+    }
+
     /// Apply sync events in order. A status never moves backwards from delivered to sent.
     public func apply(_ events: [Event]) -> ServerChats {
         events.reduce(self) { acc, e in

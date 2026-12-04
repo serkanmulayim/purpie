@@ -83,7 +83,21 @@ data class ChatItem(
     val delivery: Delivery = Delivery.SENT, // only meaningful for the user's messages
     val card: Card? = null, // set when type == card
     val file: FileRef? = null, // set when type == file
+    val spoken: Boolean = false, // the user's voice message as text (Izmir's type transcript; shown as text)
 )
+
+/** How long the user's own voice message shows "converting to text" before it counts as a plain recording. */
+const val VOICE_CONVERT_MS = 60_000L
+
+/**
+ * How many ms this message still shows "converting to text" at [nowMs]: only the user's own voice message that
+ * Izmir has accepted, for [VOICE_CONVERT_MS] after it was sent. Hermes normally turns it into text (a message of
+ * type transcript with the same id) within moments; 0 = not converting, or no text came in time.
+ */
+fun ChatItem.convertingLeftMs(nowMs: Long): Long {
+    if (!fromUser || file?.voice != true || file.fileId.isEmpty() || order == Double.MAX_VALUE) return 0
+    return ((order * 1000).toLong() + VOICE_CONVERT_MS - nowMs).coerceIn(0, VOICE_CONVERT_MS)
+}
 
 /** Field helpers for JSON bodies. */
 private fun JsonObject.str(key: String) = this[key]?.jsonPrimitive?.contentOrNull
@@ -98,6 +112,9 @@ fun chatItemOf(m: MessageOut): ChatItem {
     return when (m.type) {
         "text" -> ChatItem(m.id, m.conversationId, fromUser, "text", body.str("text") ?: "", m.created,
             delivery = delivery)
+        // The user's voice message once Hermes has turned it into text: shown like a text message of the user.
+        "transcript" -> ChatItem(m.id, m.conversationId, fromUser, "text", body.str("text") ?: "", m.created,
+            delivery = delivery, spoken = true)
         "file" -> {
             val size = (body.dbl("size") ?: 0.0) / 1024
             val label = "📎 ${body.str("name") ?: "file"} (${"%.0f".format(size)} KB)" +

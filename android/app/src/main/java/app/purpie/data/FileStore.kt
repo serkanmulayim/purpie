@@ -35,6 +35,11 @@ class FileStore(context: Context) {
         return f.readBytes()
     }
 
+    /** Remove the phone's copy of one file, if there is one. */
+    fun delete(serverId: String, fileId: String) {
+        File(File(root, safe(serverId)), safe(fileId)).delete()
+    }
+
     /** Keep a downloaded (still encrypted) file. */
     fun keep(serverId: String, fileId: String, blob: ByteArray) {
         val dir = File(root, safe(serverId)).apply { mkdirs() }

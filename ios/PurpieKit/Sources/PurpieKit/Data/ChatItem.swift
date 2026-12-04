@@ -110,10 +110,12 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     public var delivery: Delivery = .sent // only meaningful for the user's messages
     public var card: Card? = nil // set when type == card
     public var file: FileRef? = nil // set when type == file
+    public var spoken = false // the user's voice message as text (Izmir's type transcript; shown as text)
 
     /// An item from its parts.
     public init(id: String, conversationId: String, fromUser: Bool, type: String, text: String, order: Double,
-                metrics: Metrics? = nil, delivery: Delivery = .sent, card: Card? = nil, file: FileRef? = nil) {
+                metrics: Metrics? = nil, delivery: Delivery = .sent, card: Card? = nil, file: FileRef? = nil,
+                spoken: Bool = false) {
         self.id = id
         self.conversationId = conversationId
         self.fromUser = fromUser
@@ -124,8 +126,21 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
         self.delivery = delivery
         self.card = card
         self.file = file
+        self.spoken = spoken
+    }
+
+    /// How many seconds this message still shows "converting to text" at [now] (epoch seconds): only the user's
+    /// own voice message that Izmir has accepted, for [voiceConvertSeconds] after it was sent. Hermes normally
+    /// turns it into text (a message of type transcript with the same id) within moments; 0 = not converting, or
+    /// no text came in time.
+    public func convertingLeft(now: Double) -> Double {
+        guard fromUser, let file, file.voice, !file.fileId.isEmpty, order != sendingOrder else { return 0 }
+        return min(max(order + voiceConvertSeconds - now, 0), voiceConvertSeconds)
     }
 }
+
+/// How long the user's own voice message shows "converting to text" before it counts as a plain recording.
+public let voiceConvertSeconds = 60.0
 
 /// Build a ChatItem from a server message.
 public func chatItemOf(_ m: MessageOut) -> ChatItem {
@@ -138,6 +153,9 @@ public func chatItemOf(_ m: MessageOut) -> ChatItem {
     case "text":
         return ChatItem(id: m.id, conversationId: m.conversationId, fromUser: fromUser, type: "text",
                         text: body["text"]?.string ?? "", order: m.created, delivery: delivery)
+    case "transcript": // the user's voice message once Hermes has turned it into text: shown like the user's text
+        return ChatItem(id: m.id, conversationId: m.conversationId, fromUser: fromUser, type: "text",
+                        text: body["text"]?.string ?? "", order: m.created, delivery: delivery, spoken: true)
     case "file":
         let size = body["size"]?.double ?? 0
         let caption = body["caption"]?.string ?? ""

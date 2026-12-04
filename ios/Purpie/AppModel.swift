@@ -1078,6 +1078,11 @@ final class AppModel {
                 if Task.isCancelled { return }
                 cursors[key] = out.cursor
                 more = out.more
+                // A voice message that became text: the device's copy of its recording goes too.
+                let recordings = chats[key]?.replacedRecordings(out.events) ?? []
+                if !recordings.isEmpty {
+                    await io { [files = self.files] in recordings.forEach { files.delete(serverId: serverId, fileId: $0) } }
+                }
                 updateChats(serverId, profile) { $0.apply(out.events) }
                 let goingDown = showNotices(serverId, profile, out.events)
                 typing[key] = Set(out.typing)

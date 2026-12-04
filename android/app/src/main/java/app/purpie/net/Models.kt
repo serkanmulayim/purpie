@@ -74,7 +74,7 @@ data class MessageOut(
     val id: String, // message id
     @SerialName("conversation_id") val conversationId: String, // conversation
     val sender: String, // "user" or "agent"
-    val type: String, // text | file | metrics
+    val type: String, // text | file | card | metrics | transcript (the user's voice message as text)
     val body: JsonObject, // type-specific fields (opened by IzmirApi from the sealed "enc")
     val status: String, // sent | delivered | failed
     val created: Double, // epoch seconds

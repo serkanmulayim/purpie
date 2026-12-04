@@ -178,6 +178,11 @@ public final class FileStore: @unchecked Sendable {
         return data
     }
 
+    /// Remove the device's copy of one file, if there is one.
+    public func delete(serverId: String, fileId: String) {
+        try? fm.removeItem(at: root.appendingPathComponent(safe(serverId)).appendingPathComponent(safe(fileId)))
+    }
+
     /// Keep a downloaded (still encrypted) file.
     public func keep(serverId: String, fileId: String, blob: Data) {
         let dir = root.appendingPathComponent(safe(serverId), isDirectory: true)

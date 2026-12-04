@@ -1071,6 +1071,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cursors[key] = out.cursor
                 app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
                 more = out.more
+                // A voice message that became text: the phone's copy of its recording goes too.
+                val recordings = _state.value.chats[key]?.replacedRecordings(out.events).orEmpty()
+                if (recordings.isNotEmpty()) withContext(Dispatchers.IO) { recordings.forEach { files.delete(serverId, it) } }
                 updateChats(serverId, profile) { it.apply(out.events) }
                 val goingDown = showNotices(serverId, profile, out.events)
                 _state.update { s -> s.copy(typing = s.typing + (key to out.typing.toSet())) }

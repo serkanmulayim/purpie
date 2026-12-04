@@ -402,7 +402,9 @@ private struct Bubble: View {
                                                        topTrailingRadius: 20).fill(c.user))
                 HStack(spacing: 4) {
                     copyButton
-                    let stamp = [clock(item.order), item.delivery.label].filter { !$0.isEmpty }.joined(separator: "  ")
+                    // 🎤 marks a message that was spoken (the text Hermes heard in the user's voice message).
+                    let stamp = [item.spoken ? "🎤" : "", clock(item.order), item.delivery.label].filter { !$0.isEmpty }
+                        .joined(separator: "  ")
                     Text(stamp).font(.caption2).foregroundStyle(item.delivery == .failed ? .red : c.secondary)
                         .onTapGesture { if item.delivery == .failed { onRetry() } }
                 }
@@ -429,7 +431,7 @@ private struct Bubble: View {
     /// The bubble's inside: a file, Markdown (Hermes's text) or plain text.
     @ViewBuilder private func content(foreground: Color) -> some View {
         if let file = item.file {
-            FileContent(file: file, playing: playing, onOpen: onOpen).foregroundStyle(foreground)
+            FileContent(file: file, playing: playing, onOpen: onOpen, item: item).foregroundStyle(foreground)
         } else if !item.fromUser, item.type == "text" {
             AgentMarkdown(text: item.text).padding(.horizontal, 14).padding(.vertical, 10)
         } else {
@@ -473,14 +475,18 @@ struct AgentMarkdown: View {
 }
 
 /// A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
-/// message plays in the app instead.
+/// message plays in the app instead. The user's own voice message shows "converting to text" until Hermes's text
+/// replaces it, or for a minute when none comes.
 private struct FileContent: View {
     let file: FileRef // the file
     let playing: Bool // this voice message plays now
     let onOpen: () -> Void // open or play it
+    var item: ChatItem? = nil // the message it belongs to
+    @State private var converting = false // the user's voice message still waits for its text
 
     var body: some View {
         let sending = file.fileId.isEmpty
+        let waiting = converting && !playing
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
@@ -491,18 +497,28 @@ private struct FileContent: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.voice ? "Voice message" : file.name).lineLimit(2)
-                        Text(sizeText(file.size) + (sending ? " · sending…" : file.voice ? (playing ? " · playing, tap to stop" : " · tap to play")
-                                                         : " · tap to open"))
+                        Text(waiting ? "converting to text…"
+                             : sizeText(file.size) + (sending ? " · sending…" : file.voice ? (playing ? " · playing, tap to stop" : " · tap to play")
+                                                      : " · tap to open"))
                             .font(.caption2).opacity(0.75)
                     }
                     .frame(maxWidth: 220, alignment: .leading)
-                    if !sending { Image(systemName: file.voice ? (playing ? "stop.fill" : "play.fill") : "arrow.up.forward.square") }
+                    if !sending, !waiting { Image(systemName: file.voice ? (playing ? "stop.fill" : "play.fill") : "arrow.up.forward.square") }
                 }
                 if !file.caption.trimmingCharacters(in: .whitespaces).isEmpty { Text(file.caption) }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
         }
         .buttonStyle(.plain).disabled(sending).accessibilityIdentifier("file-\(file.name)")
+        // "Converting to text" for as long as the message says, then a plain recording again.
+        .task(id: "\(item?.id ?? "")|\(item?.order ?? 0)|\(file.fileId)") {
+            let left = item?.convertingLeft(now: Date().timeIntervalSince1970) ?? 0
+            converting = left > 0
+            if left > 0 {
+                try? await Task.sleep(for: .seconds(left))
+                if !Task.isCancelled { converting = false }
+            }
+        }
     }
 
     /// Symbol for the file's kind.

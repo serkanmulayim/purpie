@@ -81,6 +81,7 @@ import androidx.compose.material3.OutlinedButton
 import app.purpie.data.Card
 import app.purpie.data.CardOption
 import app.purpie.data.ChatItem
+import app.purpie.data.convertingLeftMs
 import app.purpie.data.Delivery
 import app.purpie.data.Metrics
 import com.mikepenz.markdown.m3.Markdown
@@ -396,12 +397,14 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
             Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = chat.user, contentColor = chat.onUser,
                 modifier = Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).then(press)) {
                 val file = item.file
-                if (file != null) FileContent(file, playing, onOpenFile, onLongPress)
+                if (file != null) FileContent(file, playing, onOpenFile, onLongPress, item)
                 else Text(item.text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
             val failed = item.delivery == Delivery.FAILED
-            val stamp = listOf(clock(item.order), item.delivery.label).filter { it.isNotEmpty() }.joinToString("  ")
+            // 🎤 marks a message that was spoken (the text Hermes heard in the user's voice message).
+            val stamp = listOf(if (item.spoken) "🎤" else "", clock(item.order), item.delivery.label)
+                .filter { it.isNotEmpty() }.joinToString("  ")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MessageActions(item.text, hasStats = false, onInfo = {})
                 Text(stamp, style = MaterialTheme.typography.labelSmall,
@@ -617,12 +620,20 @@ private fun describePicked(context: android.content.Context, uri: Uri): Picked {
 }
 
 /** A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
- * message plays in the app instead ([playing]: it is playing now; tap again to stop). */
+ * message plays in the app instead ([playing]: it is playing now; tap again to stop). The user's own voice message
+ * ([item]) shows "converting to text" until Hermes's text replaces it, or for a minute when none comes. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit) {
+private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit,
+                        item: ChatItem? = null) {
     val preview = remember(file.thumb) { file.thumb?.let(::decodeThumb) }
     val sending = file.fileId.isEmpty()
+    var converting by remember(item?.id) { mutableStateOf(false) }
+    LaunchedEffect(item?.id, item?.order, file.fileId) {
+        val left = item?.convertingLeftMs(System.currentTimeMillis()) ?: 0
+        converting = left > 0
+        if (left > 0) { kotlinx.coroutines.delay(left); converting = false }
+    }
     Column(Modifier.combinedClickable(enabled = !sending, onClick = onOpen, onLongClick = onLongPress).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -641,7 +652,7 @@ private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onL
             Column(Modifier.widthIn(max = 220.dp)) {
                 Text(if (file.voice) "Voice message" else file.name, style = MaterialTheme.typography.bodyLarge,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(sizeText(file.size) + when {
+                Text(if (converting && !playing) "converting to text…" else sizeText(file.size) + when {
                     sending -> " · sending…"
                     file.voice && playing -> " · playing, tap to stop"
                     file.voice -> " · tap to play"
@@ -649,7 +660,7 @@ private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onL
                 },
                     style = MaterialTheme.typography.labelSmall, color = LocalContentColor.current.copy(alpha = 0.75f))
             }
-            if (!sending) {
+            if (!sending && !(converting && !playing)) {
                 if (file.voice) Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow,
                     if (playing) "Stop" else "Play", modifier = Modifier.size(24.dp))
                 else Icon(Icons.Filled.OpenInNew, "Open", modifier = Modifier.size(20.dp))

@@ -68,6 +68,16 @@ data class ServerChats(
         return put(item.copy(delivery = delivery))
     }
 
+    /**
+     * File ids of voice recordings that [events] replace with their text (a message event of type transcript for
+     * a message shown here as a voice file): the phone's copies of them are no longer needed.
+     */
+    fun replacedRecordings(events: List<Event>): List<String> = events.mapNotNull { e ->
+        if (e.kind != "message" || e.data.text("type") != "transcript") return@mapNotNull null
+        val old = messages[e.data.text("conversation_id")]?.get(e.data.text("id"))
+        old?.file?.takeIf { it.voice && it.fileId.isNotEmpty() }?.fileId
+    }
+
     /** Apply sync events in order. A status never moves backwards from delivered to sent. */
     fun apply(events: List<Event>): ServerChats = events.fold(this) { acc, e ->
         when (e.kind) {
@@ -91,3 +101,7 @@ data class ServerChats(
         }
     }
 }
+
+/** A text field of a JSON object, or "" when it is missing or not text. */
+private fun kotlinx.serialization.json.JsonObject.text(key: String): String =
+    (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
