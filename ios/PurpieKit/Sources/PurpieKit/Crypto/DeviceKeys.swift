@@ -5,6 +5,12 @@ import Security
 /// This device's keys for one paired Hermes: KEKs are locked to the key-agreement key, every call is signed with the
 /// signing key. A post-quantum pairing has two more: an ML-KEM-1024 key (KEKs are locked to both key-agreement keys)
 /// and an ML-DSA-87 key (every call carries both signatures).
+///
+/// Why P-256 and not P-384: the Secure Enclave holds only P-256 elliptic-curve keys. NSA's advisory PP-26-4956
+/// ("Immediate Actions to Push Toward Post-Quantum") approves, among elliptic curves, only P-384 and P-521 for ECDH
+/// and ECDSA. A P-384 key would be a software key, in the app's memory whenever it signs or agrees, so it could be
+/// copied. A key that cannot leave the hardware is preferred here over the larger curve. In a post-quantum pairing
+/// the P-256 keys are used together with ML-KEM-1024 and ML-DSA-87, which the advisory names and the Enclave holds.
 public protocol DeviceKeys: Sendable {
     /// Name of the keys in the Keychain (saved with the server).
     var alias: String { get }
