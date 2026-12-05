@@ -23,11 +23,14 @@ Hermes.
   sending, per-reply statistics.
 - **Message bar like WhatsApp**: 📎 files, 📷 photos, 😊 emojis; **voice messages** (hold the mic, slide left to cancel, up to lock; Hermes transcribes them), **unread badges**, and `/model` or `/reasoning`
   pickers as cards.
-- **Background notifications** for replies and approvals (Settings → Notifications).
-- **Notifications through ntfy** (experimental, off by default; Settings → Notifications → Notify through ntfy):
-  "You have messages in Purpie" while Purpie is closed, from the [ntfy](https://ntfy.sh) server that Izmir runs on
-  the Hermes machine; a tap opens Purpie. It needs the ntfy app and Tailscale on the phone, and ntfy turned on in
-  Hermes: [how to configure it](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/notifications.md).
+- **Notifications** (Settings → Notifications):
+  - **Android:** "Notify in the background" shows replies and approvals at once, and a tap opens the chat.
+  - **iPhone and iPad:** the same notifications arrive when iOS lets the app check (about every 15 minutes or
+    more).
+  - **Through ntfy** (experimental, off by default, mostly for iPhones): "You have messages in Purpie" at once,
+    from the [ntfy](https://ntfy.sh) server that Izmir runs on the Hermes machine; a tap opens Purpie. See
+    [Izmir's notifications chapter](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/notifications.md)
+    for details.
 - **Chats stored on the phone, still encrypted** as received: they open at once and can be read offline. The
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
 - **Files kept encrypted** too: tap a file to open it; long-press for **Save to…** (any folder, Google Drive) or
