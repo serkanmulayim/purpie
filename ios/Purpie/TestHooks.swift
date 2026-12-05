@@ -32,6 +32,9 @@ enum TestHooks {
 
     /// Act as a system older than iOS 26: pair with P-256 and say so (PURPIE_UITEST_OLD_SYSTEM=1).
     static var oldSystem: Bool { env["PURPIE_UITEST_OLD_SYSTEM"] == "1" }
+
+    /// What the app lock's unlock gives instead of showing the system dialog (PURPIE_UITEST_AUTH=1 passes, 0 fails).
+    static var authResult: Bool? { env["PURPIE_UITEST_AUTH"].map { $0 == "1" } }
     #else
     /// Release builds: nothing to reset.
     static func resetIfAsked() {}
@@ -41,5 +44,7 @@ enum TestHooks {
     static var attachment: URL? { nil }
     /// Release builds: the real system version decides.
     static var oldSystem: Bool { false }
+    /// Release builds: the system dialog is shown.
+    static var authResult: Bool? { nil }
     #endif
 }

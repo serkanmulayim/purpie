@@ -45,6 +45,8 @@ class Prefs(private val context: Context) {
     private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
     private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background,ntfy" flags as 0/1
     private val waitKey = stringPreferencesKey("notify_wait_minutes") // background wait, minutes
+    private val lockKey = stringPreferencesKey("app_lock") // "1" when the app lock is on
+    private val lockAfterKey = stringPreferencesKey("app_lock_after") // LockAfter name
 
     /** Saved servers. */
     suspend fun servers(): List<SavedServer> =
@@ -78,6 +80,20 @@ class Prefs(private val context: Context) {
         context.store.edit {
             it[notifyKey] = listOf(n.replies, n.approvals, n.scheduled, n.background, n.ntfy).joinToString(",") { b -> if (b) "1" else "0" }
             it[waitKey] = n.waitMinutes.toString()
+        }
+    }
+
+    /** App lock choices. */
+    suspend fun lock(): LockPrefs {
+        val data = context.store.data.first()
+        return LockPrefs(data[lockKey] == "1", LockAfter.of(data[lockAfterKey]))
+    }
+
+    /** Save the app lock choices. */
+    suspend fun saveLock(l: LockPrefs) {
+        context.store.edit {
+            it[lockKey] = if (l.on) "1" else "0"
+            it[lockAfterKey] = l.after.name
         }
     }
 

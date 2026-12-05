@@ -86,7 +86,8 @@ codes and runs the UI tests (`android/app/src/androidTest`) on the running emula
 runs in its own process on an app without data. The build removes Purpie (debug) from the emulator afterwards. A
 failed test leaves a screenshot in `android/app/build/outputs/connected_android_test_additional_output`.
 
-What stands in for what cannot run in a test: the QR scanner gets its code and the app can act as an older Android
+What stands in for what cannot run in a test: the QR scanner gets its code, the app lock's unlock gets its result
+without the system dialog, and the app can act as an older Android
 version (`TestHooks.kt`, debug builds only); the file picker and the viewer app are replaced by the test. "A restart
 of the app" starts the app's screen and logic again in the same process. The camera, microphone and key hardware are
 checked on a real phone.
@@ -152,8 +153,8 @@ the app from nothing, so tests do not depend on each other:
 | Older system pairs with P-256 | the app acts as a system older than iOS 26: same kind of code, P-256 pairing, the notes on the pairing screen and in Settings |
 | Pair-again notice | paired as an older system, then started as iOS 26 or newer: the notice on Home and in Settings, Close keeps it away after a restart, Pair again gives a pairing with PQC |
 
-The Simulator has no camera: in debug builds, the UI tests give the scanner its code and the file button its file,
-and can make the app act as an older system (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
+The Simulator has no camera: in debug builds, the UI tests give the scanner its code, the file button its file and the app
+lock's unlock its result (no Face ID dialog), and can make the app act as an older system (`ios/Purpie/TestHooks.swift`). The camera, microphone and Secure Enclave are checked on a real device. GitHub runs
 the unit tests for every change under `ios/` or `shared/` (`.github/workflows/ios.yml`). The end-to-end tests run on
 this computer; on GitHub they run only when started by hand (Actions → iOS E2E, `.github/workflows/ios-e2e.yml`,
 about 20 minutes; it keeps the screenshots).

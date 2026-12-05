@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     /** Hidden: stop syncing to save battery. */
     override fun onStop() {
         vm.setForeground(false)
+        if (!isChangingConfigurations) vm.appHidden() // a rotation is not time away for the app lock
         super.onStop()
     }
 }

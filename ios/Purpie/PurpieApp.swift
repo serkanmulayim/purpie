@@ -21,7 +21,10 @@ struct PurpieApp: App {
             RootView()
                 .environment(model)
                 .onAppear { delegate.model = model }
-                .onChange(of: phase, initial: true) { _, now in model.setForeground(now == .active) }
+                .onChange(of: phase, initial: true) { _, now in
+                    model.setForeground(now == .active)
+                    if now == .background { model.appHidden() } // the app lock's time away starts
+                }
                 // A tap on an ntfy notification opens purpie://open: iOS brings the app to the front. Nothing of
                 // a link is read, so no link (from the ntfy app or any other app) leads anywhere inside the app.
                 .onOpenURL { _ in }
@@ -56,6 +59,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 /// Root: picks the screen from state, and shows errors, the notice banner and short confirmations.
 struct RootView: View {
     @Environment(AppModel.self) private var model // app state
+    @Environment(\.scenePhase) private var phase // on screen or not
 
     var body: some View {
         @Bindable var m = model
@@ -64,10 +68,12 @@ struct RootView: View {
             c.background.ignoresSafeArea()
             if !model.loaded {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.locked {
+                LockScreen() // nothing else is drawn, also no notice or error
             } else {
                 screen
             }
-            if let text = model.notice {
+            if let text = model.notice, !model.locked {
                 if case .chat = model.screen {
                     // Inside a chat the status lines show it instead.
                     Color.clear.frame(width: 0, height: 0).task(id: text) { model.dismissNotice() }
@@ -79,16 +85,17 @@ struct RootView: View {
                         }
                 }
             }
-            if let toast = model.toast {
+            if let toast = model.toast, !model.locked {
                 Text(toast).font(.subheadline).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(.regularMaterial)).frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.horizontal, 24).padding(.bottom, 90).transition(.opacity)
             }
+            if model.lock.on, phase != .active { LockCover() } // no content in the app switcher
         }
         .environment(\.chat, c)
         .tint(c.accent)
         .preferredColorScheme(c.dark ? .dark : .light)
-        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.dismissError() } })) {
+        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil && !model.locked }, set: { if !$0 { model.dismissError() } })) {
             Button("OK") { model.dismissError() }
         } message: { Text(model.error ?? "") }
         .sheet(item: Binding(get: { model.shareURL.map(IdentifiedURL.init) }, set: { m.shareURL = $0?.url })) { item in
@@ -96,7 +103,7 @@ struct RootView: View {
         }
         .quickLookPreview($m.previewURL)
         .gesture(DragGesture(minimumDistance: 30).onEnded { g in // swipe right from the left edge: back
-            if g.startLocation.x < 30, g.translation.width > 80, abs(g.translation.height) < 60 { model.back() }
+            if !model.locked, g.startLocation.x < 30, g.translation.width > 80, abs(g.translation.height) < 60 { model.back() }
         })
     }
 

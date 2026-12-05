@@ -37,6 +37,9 @@ Hermes.
   **Share…**. Kept 1 week, 1 month or forever (Settings).
 - **Device keys held in the device's hardware** (Android Keystore; Secure Enclave on iPhone and iPad): they sign
   every call and receive the encryption keys.
+- **App lock** (optional, Settings → App lock): fingerprint, face or the device's own screen lock when Purpie
+  opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
+  is on, the list of recent apps shows no content, and Android blocks screenshots.
 
 **Status:** early development.
 

@@ -61,6 +61,7 @@ abstract class EchoTestCase {
             runCatching { Intents.release() }
             TestHooks.scannedCode = null
             TestHooks.sdk = null
+            TestHooks.auth = null
         }
     }
 

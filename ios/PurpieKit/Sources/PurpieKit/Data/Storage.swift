@@ -140,6 +140,15 @@ public final class Prefs: @unchecked Sendable {
         set { store.set(newValue.rawValue, forKey: "keep_files") }
     }
 
+    /// App lock choices.
+    public var lock: LockPrefs {
+        get { LockPrefs(on: store.bool(forKey: "app_lock"), after: LockAfter.of(store.string(forKey: "app_lock_after"))) }
+        set {
+            store.set(newValue.on, forKey: "app_lock")
+            store.set(newValue.after.rawValue, forKey: "app_lock_after")
+        }
+    }
+
     /// Sync cursors as last seen by the open app (the background check continues from them).
     public var cursors: [String: Int64] {
         get { (store.dictionary(forKey: "cursors") as? [String: NSNumber])?.mapValues(\.int64Value) ?? [:] }

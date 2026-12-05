@@ -223,6 +223,37 @@ struct SettingsScreen: View {
             TestResult()
             Separator().padding(.top, 8)
 
+            SectionTitle(text: "App lock")
+            NotifyRow(title: "Lock Purpie",
+                      note: "Ask for Face ID, Touch ID or this device's passcode when Purpie opens. While it is on, " +
+                        "Purpie's content is hidden in the app switcher.",
+                      on: model.lock.on) { on in
+                // Turning it on or off asks first: only the device's owner changes it.
+                guard DeviceAuth.available else {
+                    model.showError("Set a passcode on this device first (Settings → Face ID & Passcode).")
+                    return
+                }
+                Task {
+                    if await DeviceAuth.ask(on ? "Turn on the app lock" : "Turn off the app lock") {
+                        var l = model.lock; l.on = on; model.setLock(l)
+                    }
+                }
+            }
+            .accessibilityIdentifier("app-lock")
+            if model.lock.on {
+                Note(text: "Ask again after Purpie was off the screen for:")
+                HStack(spacing: 8) {
+                    ForEach(LockAfter.allCases, id: \.self) { a in
+                        Chip(label: a.label, selected: model.lock.after == a) { var l = model.lock; l.after = a; model.setLock(l) }
+                            .accessibilityIdentifier("lock-after-\(a.rawValue)")
+                            .accessibilityValue(model.lock.after == a ? "selected" : "")
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 4)
+                Note(text: "Notifications still arrive while Purpie is locked; opening one asks for the unlock first.")
+            }
+            Separator().padding(.top, 8)
+
             SectionTitle(text: "Notifications")
             NotifyRow(title: "Check in the background",
                       note: "While Purpie is closed, iOS lets it check for news now and then (iOS decides when, usually " +

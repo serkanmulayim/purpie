@@ -25,7 +25,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import app.purpie.data.ChatCache
 import android.content.Intent
+import app.purpie.data.AppLock
 import app.purpie.data.KeepFiles
+import app.purpie.data.LockPrefs
 import app.purpie.data.SyncRetry
 import app.purpie.data.FileStore
 import app.purpie.data.ConversationUi
@@ -162,6 +164,8 @@ data class UiState(
     val connectionTest: String? = null, // result of the last "Test connection"
     val cacheLimit: Int = Prefs.DEFAULT_CACHE_LIMIT, // messages kept per chat on the phone
     val keepFiles: KeepFiles = KeepFiles.WEEK, // how long downloaded files stay on the phone
+    val lock: LockPrefs = LockPrefs(), // app lock choices (Settings → App lock)
+    val locked: Boolean = false, // the app lock is closed: only the lock screen is shown
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
     val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
     val playing: String? = null, // id of the voice message playing now
@@ -233,6 +237,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var outbox: List<OutboxItem> = emptyList() // unsent messages
     private val outboxLock = Mutex() // one flush at a time
     private var foreground = false // app visible: sync loops run only then (battery)
+    private val appLock = AppLock() // when the app lock closes
 
     init {
         viewModelScope.launch {
@@ -244,11 +249,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val palette = prefs.palette()
             val cacheLimit = prefs.cacheLimit()
             val keepFiles = prefs.keepFiles()
+            val lock = prefs.lock()
+            appLock.start(lock)
             withContext(Dispatchers.IO) { files.clearTemp(); files.prune(keepFiles) }
             if (notify.background && foreground) NotifierService.start(getApplication())
             _state.update { st ->
                 st.copy(loaded = true, servers = saved.map { it.toUi() }, selectedServerId = remembered,
                     notify = notify, palette = palette, cacheLimit = cacheLimit, keepFiles = keepFiles,
+                    lock = lock, locked = appLock.locked,
                     screen = if (saved.isEmpty()) Screen.AddServer() else Screen.Home)
             }
             saved.forEach { s -> restoreFromCache(s.id) }
@@ -630,10 +638,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         foreground = visible
         app.purpie.data.AppState.visible.value = visible
         if (visible) {
+            appLock.shown(lockClock(), _state.value.lock)
+            _state.update { it.copy(locked = appLock.locked) }
             startSync()
             Notifications.clearChats(getApplication())
             if (_state.value.notify.background) NotifierService.start(getApplication()) // allowed while visible
         } else stopSync()
+    }
+
+    /** Seconds on a clock that never jumps and counts while the phone sleeps (for the app lock). */
+    private fun lockClock(): Double = android.os.SystemClock.elapsedRealtime() / 1000.0
+
+    /** The app left the screen (not a rotation): the app lock's time away starts. */
+    fun appHidden() = appLock.hidden(lockClock())
+
+    /** The person unlocked the app. */
+    fun unlock() {
+        appLock.unlocked()
+        _state.update { it.copy(locked = false) }
+    }
+
+    /** Change the app lock choices. */
+    fun setLock(l: LockPrefs) {
+        _state.update { it.copy(lock = l) }
+        viewModelScope.launch { prefs.saveLock(l) }
     }
 
     // -- pairing and server settings --------------------------------------------------

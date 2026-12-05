@@ -45,7 +45,15 @@ fun App(vm: AppViewModel) {
             navigationBarStyle = if (state.palette.colors().darkUi) SystemBarStyle.dark(clear)
             else SystemBarStyle.light(clear, clear))
     }
+    LaunchedEffect(state.lock.on) { // app lock on: no content in Recents, no screenshots
+        val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        if (state.lock.on) activity?.window?.addFlags(secure) else activity?.window?.clearFlags(secure)
+    }
     PurpieTheme(state.palette) {
+        if (state.loaded && state.locked) { // nothing else is drawn, also no notice or error
+            LockScreen(vm::unlock)
+            return@PurpieTheme
+        }
         BackHandler(enabled = state.screen != Screen.Home &&
             !(state.screen is Screen.AddServer && state.servers.isEmpty())) { vm.back() }
         if (!state.loaded) {

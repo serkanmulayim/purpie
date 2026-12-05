@@ -32,6 +32,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.purpie.crypto.IzmirCrypto
 import app.purpie.data.ChatPalette
+import app.purpie.data.LockAfter
 import app.purpie.data.PqNotice
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.startsWith
@@ -253,6 +254,43 @@ class EchoFlowTest : EchoTestCase() {
         waitForHome()
         tapIcon("Settings")
         wait(light).assertIsSelected()
+    }
+
+    /**
+     * Settings → App lock (the unlock's stand-in answers for the system dialog): turning it on asks first, and the
+     * time choice is kept. After a restart only the lock screen shows; a failed unlock keeps it closed, a passed
+     * one opens Home. Turned off, a restart opens Home at once.
+     */
+    @Test
+    fun appLock() {
+        val fiveMinutes = hasText(LockAfter.MIN5.label) and isSelectable()
+        TestHooks.auth = false
+        launch()
+        pairByHand()
+        tapIcon("Settings")
+        tap("Lock Purpie")
+        compose.waitForIdle()
+        assertFalse("a failed check must not turn the lock on", shows(fiveMinutes))
+        TestHooks.auth = true
+        tap("Lock Purpie")
+        tap(fiveMinutes)
+        compose.onNode(fiveMinutes).assertIsSelected()
+        TestHooks.auth = false
+        relaunch()
+        waitForText("Purpie is locked")
+        tap("Unlock")
+        compose.waitForIdle()
+        assertTrue("a failed unlock keeps the lock screen", shows(hasText("Purpie is locked")))
+        assertFalse("no content behind the lock screen", shows(profileRow))
+        TestHooks.auth = true
+        tap("Unlock")
+        waitForHome()
+        tapIcon("Settings")
+        wait(fiveMinutes).assertIsSelected()
+        tap("Lock Purpie")
+        waitGone(fiveMinutes)
+        relaunch()
+        waitForHome()
     }
 
     /**

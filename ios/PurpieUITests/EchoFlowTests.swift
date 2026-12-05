@@ -258,10 +258,47 @@ final class EchoFlowTests: EchoTestCase {
     }
 
     /// Flip the ntfy switch in Settings (scrolling to it first).
-    private func flipNtfySwitch() {
-        let toggle = wait(app.switches["notify-ntfy"])
+    private func flipNtfySwitch() { flipSwitch("notify-ntfy") }
+
+    /// Flip the Settings switch [id], scrolled into view first.
+    private func flipSwitch(_ id: String) {
+        let toggle = wait(app.switches[id])
         for _ in 0..<8 where !toggle.isHittable { app.swipeUp() }
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
+    /// Settings → App lock (PURPIE_UITEST_AUTH answers for the system dialog): a failed check does not turn it on;
+    /// turned on, the time choice is kept. After a restart only the lock screen shows; a failed unlock keeps it
+    /// closed, a passed one opens Home. Turned off, a restart opens Home at once.
+    func testAppLock() {
+        let pass = ["PURPIE_UITEST_AUTH": "1"], refuse = ["PURPIE_UITEST_AUTH": "0"]
+        var fiveMinutes: XCUIElement { app.buttons["lock-after-MIN5"] } // of the app as started last
+        launchFresh(refuse)
+        pairByHand()
+        app.buttons["settings"].tap()
+        flipSwitch("app-lock")
+        XCTAssertFalse(fiveMinutes.waitForExistence(timeout: 2), "a failed check must not turn the lock on")
+        relaunch(pass)
+        waitForHome()
+        app.buttons["settings"].tap()
+        flipSwitch("app-lock")
+        wait(fiveMinutes).tap()
+        XCTAssertEqual(fiveMinutes.value as? String, "selected")
+        relaunch(refuse)
+        waitForText("Purpie is locked")
+        app.buttons["unlock"].tap()
+        XCTAssertTrue(app.staticTexts["Purpie is locked"].exists, "a failed unlock keeps the lock screen")
+        XCTAssertFalse(app.buttons["settings"].exists, "no content behind the lock screen")
+        snap("locked")
+        relaunch(pass)
+        waitForHome()
+        app.buttons["settings"].tap()
+        for _ in 0..<8 where !fiveMinutes.isHittable { app.swipeUp() }
+        XCTAssertEqual(wait(fiveMinutes).value as? String, "selected", "the choice is kept")
+        flipSwitch("app-lock")
+        XCTAssertFalse(fiveMinutes.waitForExistence(timeout: 2), "off: the time choices are gone")
+        relaunch()
+        waitForHome()
     }
 
     /// This device's ntfy topic as Settings shows it now.

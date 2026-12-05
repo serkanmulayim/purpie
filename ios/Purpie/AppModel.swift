@@ -111,6 +111,8 @@ final class AppModel {
     var connectionTest: String? // result of the last "Test connection"
     var cacheLimit = Prefs.defaultCacheLimit // messages kept per chat on the device
     var keepFiles: KeepFiles = .week // how long downloaded files stay on the device
+    var lock = LockPrefs() // app lock choices (Settings → App lock)
+    var locked = false // the app lock is closed: only the lock screen is shown
     var olderDone: Set<String> = [] // "server/profile/conversation" whose oldest message is loaded
     var seen: [String: [String: Double]] = [:] // chatKey → read markers (conversation → up to; "" baseline)
     var playing: String? // id of the voice message playing now
@@ -136,6 +138,7 @@ final class AppModel {
     @ObservationIgnored private var outbox: [OutboxItem] = [] // unsent messages
     @ObservationIgnored private var outboxTail: Task<Void, Never>? // last queued flush (one flush at a time)
     @ObservationIgnored private var foreground = false // app visible: sync loops run only then (battery)
+    @ObservationIgnored private var appLock = AppLock() // when the app lock closes
     @ObservationIgnored let player = VoicePlayer() // plays one voice message at a time
 
     /// Open the stores and read the saved state.
@@ -158,6 +161,9 @@ final class AppModel {
         palette = prefs.palette
         cacheLimit = prefs.cacheLimit
         keepFiles = prefs.keepFiles
+        lock = prefs.lock
+        appLock.start(lock)
+        locked = appLock.locked
         let keep = keepFiles
         await io { [files = self.files] in files.clearTemp(); files.prune(keep) }
         servers = saved.map(toUi)
@@ -609,6 +615,12 @@ final class AppModel {
     func setForeground(_ visible: Bool) {
         foreground = visible
         if visible {
+            appLock.shown(now: lockClock(), lock)
+            if appLock.locked, !locked { // what was open above the screens closes with the lock
+                previewURL = nil
+                shareURL = nil
+            }
+            locked = appLock.locked
             startSync()
             Notifier.clearChats()
         } else {
@@ -616,6 +628,24 @@ final class AppModel {
             prefs.cursors = cursors // the background check continues from here
             Notifier.schedule(notify.background)
         }
+    }
+
+    /// Seconds on a clock that never jumps and counts while the device sleeps (for the app lock).
+    private func lockClock() -> Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+
+    /// The app left the screen: the app lock's time away starts.
+    func appHidden() { appLock.hidden(now: lockClock()) }
+
+    /// The person unlocked the app.
+    func unlock() {
+        appLock.unlocked()
+        locked = false
+    }
+
+    /// Change the app lock choices.
+    func setLock(_ l: LockPrefs) {
+        lock = l
+        prefs.lock = l
     }
 
     // MARK: - Pairing and server settings

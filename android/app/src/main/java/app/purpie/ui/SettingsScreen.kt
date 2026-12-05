@@ -238,6 +238,32 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
         Note("Deletes the chats and files stored on this phone; they are fetched again from Hermes.")
         TestResult(state)
         HorizontalDivider(Modifier.padding(top = 8.dp))
+        Section("App lock")
+        val lockActivity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+        NotifyRow("Lock Purpie", "Ask for fingerprint, face or this phone's screen lock when Purpie opens. While " +
+            "it is on, Purpie's content is hidden in the list of recent apps and screenshots are blocked.",
+            state.lock.on) { on ->
+            // Turning it on or off asks first: only the phone's owner changes it.
+            when {
+                lockActivity == null -> Unit
+                !DeviceAuth.available(lockActivity) ->
+                    vm.showError("Set a screen lock on this phone first (Android Settings → Security).")
+                else -> DeviceAuth.ask(lockActivity, if (on) "Turn on the app lock" else "Turn off the app lock") { ok ->
+                    if (ok) vm.setLock(state.lock.copy(on = on))
+                }
+            }
+        }
+        if (state.lock.on) {
+            Note("Ask again after Purpie was off the screen for:")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                app.purpie.data.LockAfter.entries.forEach { a ->
+                    androidx.compose.material3.FilterChip(selected = state.lock.after == a,
+                        onClick = { vm.setLock(state.lock.copy(after = a)) }, label = { Text(a.label) })
+                }
+            }
+            Note("Notifications still arrive while Purpie is locked; opening one asks for the unlock first.")
+        }
+        HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("Notifications")
         val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { } // Android 13+ asks once

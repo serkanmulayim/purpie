@@ -33,10 +33,12 @@ class EchoTestCase: XCTestCase {
         app.launch()
     }
 
-    /// Start the app again keeping what it stored (chats on the device, keys, settings).
-    func relaunch() {
+    /// Start the app again keeping what it stored (chats on the device, keys, settings), with extra launch
+    /// [environment] (the hardware stand-ins).
+    func relaunch(_ environment: [String: String] = [:]) {
         app.terminate()
         app = XCUIApplication()
+        app.launchEnvironment = environment
         app.launch()
     }
 
