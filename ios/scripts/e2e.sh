@@ -18,6 +18,7 @@ DEVICE="${DEVICE:-iPad Air 11-inch (M4)}" # the default, or any available iPad w
 PORT="${PORT:-8790}"
 CODES="${CODES:-30}" # pairing codes made for the tests (one per test, plus spares)
 mkdir -p "$WORK"
+touch "$IOS/build/.metadata_never_index" # Spotlight skips the built copies of the app
 
 # Find a checkout, or download it (git URL, ref) into the work folder.
 checkout() {

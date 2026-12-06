@@ -11,6 +11,9 @@ set -euo pipefail
 MAC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IOS="$MAC/../ios"
 
+# Spotlight skips a folder with this file: otherwise every built copy shows up as another "Purpie".
+mkdir -p "$MAC/build" && touch "$MAC/build/.metadata_never_index"
+
 cd "$IOS"
 xcodegen generate --quiet
 xcodebuild -project Purpie.xcodeproj -scheme Purpie -configuration Release \
