@@ -72,6 +72,18 @@ struct TestResult: View {
     }
 }
 
+/// What differs between the iPhone and iPad app and the same app built for the Mac (Mac Catalyst).
+enum Platform {
+    /// This build is the Mac app: pairing is by pasted text only, and the message bar has no camera button.
+    static var isMac: Bool {
+        #if targetEnvironment(macCatalyst)
+        true
+        #else
+        false
+        #endif
+    }
+}
+
 /// Pair a Hermes: scan the QR from `hermes izmir pair` (or paste its text); the address is usually inside.
 struct AddServerScreen: View {
     @Environment(AppModel.self) private var model // app state
@@ -98,13 +110,16 @@ struct AddServerScreen: View {
             Field(label: "e.g. Home (default: the address)", text: $name)
             SectionTitle(text: "3 · Passphrase (only if your Hermes has one)")
             Field(label: "Pairing passphrase", text: $passphrase, secure: true)
-            SectionTitle(text: "4 · Scan the QR code")
-            Note(text: "Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: this " +
-                 "device pairs as soon as the scan succeeds.")
-            Button("Scan QR code") { scanning = true }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
-                .accessibilityIdentifier("scanQR")
-                .padding(.horizontal, 16).padding(.vertical, 8)
-            SectionTitle(text: "5 · Or enter it by hand")
+            // The Mac app has no scanning: the pairing text is copied from the terminal and pasted (section 4 there).
+            if !Platform.isMac {
+                SectionTitle(text: "4 · Scan the QR code")
+                Note(text: "Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: this " +
+                     "device pairs as soon as the scan succeeds.")
+                Button("Scan QR code") { scanning = true }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
+                    .accessibilityIdentifier("scanQR")
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            SectionTitle(text: Platform.isMac ? "4 · Paste the pairing text" : "5 · Or enter it by hand")
             Note(text: "Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or " +
                  "this device reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
             Field(label: "Pairing text (izmir1.…)", text: Binding(get: { pairing },

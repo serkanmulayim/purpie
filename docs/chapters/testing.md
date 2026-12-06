@@ -133,6 +133,9 @@ generated project, and the GitHub check refuses any other commit. After changing
 
 With a free Apple account, the app on the device stops opening after 7 days: press **Run** again.
 
+The Mac app is the same code built with Mac Catalyst: `macos/scripts/build.sh` builds `macos/build/Purpie.app`
+(`--install` copies it to `/Applications`). It has no automated tests of its own; pairing there is by pasted text.
+
 Automated tests:
 
 | Tests | Command | Needs |

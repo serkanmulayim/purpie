@@ -9,6 +9,8 @@ android/.kotlin/
 *.code-workspace
 *.iml
 .DS_Store
+# Mac app (macos/): built from ios/
+macos/build/
 # Kept local on purpose (same as the other repos).
 CLAUDE.md
 

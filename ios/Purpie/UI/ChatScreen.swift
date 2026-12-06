@@ -196,13 +196,15 @@ struct ChatScreen: View {
                         Image(systemName: "paperclip").font(.title3).frame(width: 40, height: 48)
                     }
                     .accessibilityLabel("Attach a file").accessibilityIdentifier("attachFile")
-                    Button {
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) { takingPhoto = true }
-                        else { model.showToast("This device has no camera.") }
-                    } label: {
-                        Image(systemName: "camera").font(.title3).frame(width: 40, height: 48)
+                    if !Platform.isMac { // the Mac app attaches photos as files: the system camera view is iOS only
+                        Button {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) { takingPhoto = true }
+                            else { model.showToast("This device has no camera.") }
+                        } label: {
+                            Image(systemName: "camera").font(.title3).frame(width: 40, height: 48)
+                        }
+                        .accessibilityLabel("Take a photo").accessibilityIdentifier("attachCamera")
                     }
-                    .accessibilityLabel("Take a photo").accessibilityIdentifier("attachCamera")
                 }
                 roundButton(voice: voice, canSend: canSend, recording: recording).padding(.leading, 2)
             }

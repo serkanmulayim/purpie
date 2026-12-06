@@ -72,7 +72,7 @@ Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 
 cd android && ./gradlew testDebugUnitTest installDebug
 ```
 
-Folders: `android/` (Android app), `ios/` (iPhone and iPad app), `shared/` (logo, icon and Izmir's test vectors,
+Folders: `android/` (Android app), `ios/` (iPhone and iPad app), `macos/` (builds the Mac app from `ios/`), `shared/` (logo, icon and Izmir's test vectors,
 used by both).
 
 Releases: **Actions → Android Release → Run workflow** (patch, minor or major; patch by default). It takes the next
@@ -92,6 +92,16 @@ cd ios && xcodegen && open Purpie.xcodeproj
 Put your Apple team id (Xcode → Settings → Accounts) in `ios/Config/Local.xcconfig` as
 `DEVELOPMENT_TEAM = <id>`, connect the iPhone or iPad and press **Run**. Details:
 [testing](docs/chapters/testing.md#6-iphone-and-ipad).
+
+## Mac
+
+The Mac app is the iOS app built for the Mac (Mac Catalyst), so its code is in [`ios/`](ios); [`macos/`](macos) holds
+the build script. It pairs with the pasted pairing text (no QR scanning) and has no camera button. It needs the same
+Apple team id in `ios/Config/Local.xcconfig` as above:
+
+```
+macos/scripts/build.sh --install     # builds macos/build/Purpie.app and copies it to /Applications
+```
 
 ## License
 

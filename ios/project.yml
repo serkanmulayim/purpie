@@ -39,6 +39,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.purpie
         TARGETED_DEVICE_FAMILY: "1,2" # iPhone and iPad
+        SUPPORTS_MACCATALYST: YES # the same app as a Mac app (Mac Catalyst)
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO # the Mac app keeps the id app.purpie
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_KEY_CFBundleDisplayName: Purpie
