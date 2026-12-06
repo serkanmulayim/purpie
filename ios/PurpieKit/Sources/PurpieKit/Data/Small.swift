@@ -3,6 +3,7 @@ import Foundation
 /// Where a Hermes is reached: a host name or IP address and a port (LAN, a VPN such as Tailscale, or a tunnel).
 public enum Address {
     public static let defaultPort = 8790 // Izmir's default port
+    public static let proxyPort = 443 // the port of an HTTPS proxy (e.g. Cloudflare Tunnel)
     private static let hostPattern = "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$" // names and IPv4 addresses
 
     /// A readable reason why an address is not valid.
@@ -31,6 +32,9 @@ public enum Address {
         }
         return .success("https://\(h):\(number)")
     }
+
+    /// The port used when an address names none: an HTTPS proxy answers on 443, Izmir itself on its own port.
+    public static func defaultPort(proxy: Bool) -> String { String(proxy ? proxyPort : defaultPort) }
 
     /// Host and port of a saved base URL (for editing it again).
     public static func parts(_ url: String) -> (String, String) {
@@ -171,4 +175,19 @@ public struct NotifyPrefs: Equatable, Sendable {
         self.background = background
         self.ntfy = ntfy
     }
+}
+
+/// The Settings line about which HTTPS certificate this device accepts for a Hermes.
+public enum HttpsCheck {
+    /// A Hermes reached directly or through a forwarder: only its own certificate is accepted.
+    public static let pinned = "HTTPS: this device accepts only Izmir's own certificate, the one named in the pairing code."
+    /// A Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way.
+    public static let proxy = "HTTPS through a proxy: this device checks the proxy's certificate against public certificate " +
+        "authorities and the host name. The proxy cannot read or change messages: they stay end-to-end encrypted and signed."
+
+    /// The line for one Hermes; [proxy]: it was paired through an HTTPS proxy.
+    public static func line(proxy: Bool) -> String { proxy ? Self.proxy : pinned }
+
+    /// Added to the note under a pasted pairing code of the proxy route.
+    public static let pairingNote = " Goes through an HTTPS proxy: its certificate is checked against public certificate authorities."
 }

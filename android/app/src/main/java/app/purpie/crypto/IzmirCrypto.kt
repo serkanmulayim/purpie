@@ -46,7 +46,7 @@ object IzmirCrypto {
     const val CHUNK_BYTES = 64 * 1024 // plaintext bytes per file chunk
     const val SEALED_CHUNK_BYTES = IV_BYTES + CHUNK_BYTES + TAG_BYTES // bytes per full encrypted chunk
     const val PAIR_PREFIX = "izmir1." // pairing text prefix
-    const val QR_TLS_PROXY = 0x01 // pairing flag: HTTPS ends at a proxy (not supported by this app yet)
+    const val QR_TLS_PROXY = 0x01 // pairing flag: HTTPS ends at a proxy; its certificate is checked against public authorities
     const val QR_PASSPHRASE = 0x02 // pairing flag: pairing needs the passphrase; a 16-byte salt follows the flags
     const val QR_POST_QUANTUM = 0x04 // pairing flag: Izmir offers post-quantum pairing; a 48-byte fingerprint ends the text
     const val PQ_V = "izmir/v2" // post-quantum mode: prefix of its AAD and signed strings, and its HKDF salt
@@ -253,16 +253,17 @@ object IzmirCrypto {
         val address: String, // host:port the app uses ("" = ask the user)
         val code: String, // one-time code
         val serverKey: ByteArray, // the server's static public key (65 bytes)
-        val tlsPin: ByteArray, // SHA-256 of the server's TLS certificate (the only one the app trusts)
+        val tlsPin: ByteArray, // SHA-256 of Izmir's own TLS certificate (the only one the app trusts, unless [proxy])
         val salt: ByteArray? = null, // passphrase salt; set when pairing needs the passphrase
         val pqFingerprint: ByteArray? = null, // SHA-384 of Izmir's post-quantum keys; set when Izmir offers that mode
+        val proxy: Boolean = false, // HTTPS ends at a proxy: public authorities and the host name are checked, not [tlsPin]
     )
 
     /**
      * Parse a pairing text; [CryptoException] if it is not one. Format: `izmir1.` + base64url of [address length]
      * [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes]
      * [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with [QR_PASSPHRASE]][post-quantum key
-     * fingerprint, 48 bytes, only with [QR_POST_QUANTUM]].
+     * fingerprint, 48 bytes, only with [QR_POST_QUANTUM]]. [QR_TLS_PROXY] adds no bytes.
      */
     fun parsePairing(text: String): PairingText {
         val t = text.trim()
@@ -272,7 +273,7 @@ object IzmirCrypto {
         val base = 1 + n + 9 + 33 + 32 // bytes before the optional flags
         if (n < 0 || raw.size < base) throw CryptoException("This pairing code is damaged; show a new one.")
         val flags = if (raw.size > base) raw[base].toInt() and 0xFF else 0
-        if (flags and (QR_PASSPHRASE or QR_POST_QUANTUM).inv() != 0) {
+        if (flags and (QR_TLS_PROXY or QR_PASSPHRASE or QR_POST_QUANTUM).inv() != 0) {
             throw CryptoException("This pairing code needs a newer app; update Purpie.")
         }
         val saltEnd = base + 1 + if (flags and QR_PASSPHRASE != 0) SALT_BYTES else 0
@@ -281,7 +282,8 @@ object IzmirCrypto {
         return PairingText(String(raw, 1, n), String(raw, 1 + n, 9), decompress(raw.copyOfRange(1 + n + 9, 1 + n + 42)),
             raw.copyOfRange(base - 32, base),
             if (flags and QR_PASSPHRASE != 0) raw.copyOfRange(base + 1, saltEnd) else null,
-            if (flags and QR_POST_QUANTUM != 0) raw.copyOfRange(saltEnd, expected) else null)
+            if (flags and QR_POST_QUANTUM != 0) raw.copyOfRange(saltEnd, expected) else null,
+            flags and QR_TLS_PROXY != 0)
     }
 
     /**

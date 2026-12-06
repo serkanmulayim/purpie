@@ -180,11 +180,13 @@ public struct SavedServer: Codable, Equatable, Sendable {
     public var tlsPin: String // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
     public var postQuantum: Bool? // true: this pairing is post-quantum; nil (saved before this field) or false: P-256
     public var pqNoticeClosed: String? // PqNotice.stamp under which the "pair again for PQC" notice was closed
+    public var tlsProxy: Bool? // true: paired through an HTTPS proxy (its public certificate is checked, [tlsPin] is not used); nil or false: pinned
 
     /// A saved server from its parts.
     public init(id: String, name: String, url: String, deviceId: String, sealedKeys: String, tlsPin: String,
-                postQuantum: Bool? = nil, pqNoticeClosed: String? = nil) {
+                postQuantum: Bool? = nil, pqNoticeClosed: String? = nil, tlsProxy: Bool? = nil) {
         self.postQuantum = postQuantum
+        self.tlsProxy = tlsProxy
         self.pqNoticeClosed = pqNoticeClosed
         self.id = id
         self.name = name

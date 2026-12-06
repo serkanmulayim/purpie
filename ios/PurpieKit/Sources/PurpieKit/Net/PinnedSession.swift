@@ -7,17 +7,34 @@ public func certificateMatches(_ trust: SecTrust, pin: Data) -> Bool {
     return IzmirCrypto.sha256(SecCertificateCopyData(leaf) as Data) == pin
 }
 
-/// HTTPS that trusts exactly one certificate: the one whose SHA-256 is the pin from the pairing QR. Izmir's certificate
-/// is self-signed, so no certificate authority and no host name are checked; the pin already proves the server.
+/// What a session does with the certificate a server presents.
+public enum TrustDecision: Equatable, Sendable {
+    case accept // the pinned certificate: use it
+    case refuse // not the pinned certificate: end the connection
+    case systemCheck // leave it to the system: public certificate authorities and the host name
+}
+
+/// The decision for [trust]. With [proxy] (a Hermes paired through an HTTPS proxy) the system checks the certificate
+/// and [pin] does not count: the device sees the proxy's certificate, not Izmir's. Else only the pinned one passes.
+public func trustDecision(_ trust: SecTrust, pin: Data, proxy: Bool) -> TrustDecision {
+    if proxy { return .systemCheck }
+    return certificateMatches(trust, pin: pin) ? .accept : .refuse
+}
+
+/// HTTPS to one Izmir. It trusts exactly one certificate: the one whose SHA-256 is the pin from the pairing QR. Izmir's
+/// certificate is self-signed, so no certificate authority and no host name are checked; the pin already proves the
+/// server. For a Hermes paired through an HTTPS proxy (e.g. Cloudflare Tunnel) the system's check is used instead.
 public final class PinnedSession: NSObject, Transport, URLSessionDelegate, @unchecked Sendable {
     private let pin: Data // SHA-256 of Izmir's certificate
+    private let proxy: Bool // paired through an HTTPS proxy: the system checks the certificate, the pin is not used
     private var session: URLSession! // set once in init
     private let lock = NSLock() // guards mismatched
     private var mismatched = false // the last refused certificate was not the pinned one
 
     /// A session for one Izmir; [readTimeout] is above the longest sync wait (25 s).
-    public init(pin: Data, readTimeout: TimeInterval = 40) {
+    public init(pin: Data, proxy: Bool = false, readTimeout: TimeInterval = 40) {
         self.pin = pin
+        self.proxy = proxy
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = readTimeout
@@ -27,7 +44,7 @@ public final class PinnedSession: NSObject, Transport, URLSessionDelegate, @unch
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
-    /// Send one request through the pinned session.
+    /// Send one request through the session.
     public func send(_ request: URLRequest) async throws -> (Int, [String: String], Data) {
         let data: Data
         let response: URLResponse
@@ -42,7 +59,7 @@ public final class PinnedSession: NSObject, Transport, URLSessionDelegate, @unch
         return (http.statusCode, headers, data)
     }
 
-    /// Accept the server only when its certificate is the pinned one.
+    /// Accept the server only when its certificate is the pinned one; through a proxy, let the system check it.
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
@@ -50,12 +67,12 @@ public final class PinnedSession: NSObject, Transport, URLSessionDelegate, @unch
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        let ok = certificateMatches(trust, pin: pin)
-        lock.withLock { mismatched = !ok }
-        if ok {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.cancelAuthenticationChallenge, nil) // not the Izmir this device paired with
+        let decision = trustDecision(trust, pin: pin, proxy: proxy)
+        lock.withLock { mismatched = decision == .refuse }
+        switch decision {
+        case .accept: completionHandler(.useCredential, URLCredential(trust: trust))
+        case .refuse: completionHandler(.cancelAuthenticationChallenge, nil) // not the Izmir this device paired with
+        case .systemCheck: completionHandler(.performDefaultHandling, nil)
         }
     }
 

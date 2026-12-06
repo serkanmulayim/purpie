@@ -65,7 +65,7 @@ enum Notifier {
             guard let text = Secrets.open(server.sealedKeys),
                   let ring = Keyring.fromJSON(text, keysFor: { EnclaveDeviceKeys.load($0) }),
                   let pin = try? IzmirCrypto.b64d(server.tlsPin) else { continue }
-            let session = PinnedSession(pin: pin, readTimeout: 20)
+            let session = PinnedSession(pin: pin, proxy: server.tlsProxy ?? false, readTimeout: 20)
             defer { session.close() }
             let api = IzmirApi(server.url, keyring: ring, onKeysChanged: {
                 if let sealed = try? Secrets.seal(ring.toJSON()) {

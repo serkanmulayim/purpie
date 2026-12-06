@@ -59,6 +59,10 @@ struct ServerUi: Equatable, Identifiable {
     var pqOffered = false // this Hermes pairs in post-quantum mode (from its health answer)
     var pqNoticeClosed: String? = nil // PqNotice.stamp under which the "pair again for PQC" notice was closed
     var ntfy = false // this Hermes has notifications through ntfy on (experimental)
+    var tlsProxy = false // paired through an HTTPS proxy: its public certificate is checked, no pin
+
+    /// The Settings line about which HTTPS certificate this device accepts for this Hermes.
+    var httpsLine: String { HttpsCheck.line(proxy: tlsProxy) }
 
     /// The Settings line about post-quantum cryptography (PQC) in this pairing; [supported]: this system can
     /// pair that way (iOS 26 or newer).
@@ -196,13 +200,13 @@ final class AppModel {
     /// A readable message for an error.
     private func message(_ e: Error) -> String { (e as? LocalizedError)?.errorDescription ?? e.localizedDescription }
 
-    /// A client for a saved server at [url] with its keys and pinned certificate; nil if unreadable.
+    /// A client for a saved server at [url] with its keys and its kind of certificate check; nil if unreadable.
     private func makeApi(_ server: SavedServer, url: String) -> IzmirApi? {
         guard let text = Secrets.open(server.sealedKeys),
               let ring = Keyring.fromJSON(text, keysFor: { EnclaveDeviceKeys.load($0) }),
               let pin = try? IzmirCrypto.b64d(server.tlsPin) else { return nil }
         sessions[server.id]?.close()
-        let session = PinnedSession(pin: pin)
+        let session = PinnedSession(pin: pin, proxy: server.tlsProxy ?? false)
         sessions[server.id] = session
         let id = server.id
         return IzmirApi(url, keyring: ring, onKeysChanged: { [weak self] in
@@ -225,7 +229,8 @@ final class AppModel {
 
     /// Stored server → UI row.
     private func toUi(_ s: SavedServer) -> ServerUi {
-        ServerUi(id: s.id, name: s.name, url: s.url, postQuantum: s.postQuantum ?? false, pqNoticeClosed: s.pqNoticeClosed)
+        ServerUi(id: s.id, name: s.name, url: s.url, postQuantum: s.postQuantum ?? false, pqNoticeClosed: s.pqNoticeClosed,
+                 tlsProxy: s.tlsProxy ?? false)
     }
 
     /// True when this device pairs in post-quantum mode: iOS 26 or newer (a UI test can act as an older system).
@@ -508,6 +513,9 @@ final class AppModel {
     /// The certificate pin of a paired server (to test a new address against the same Izmir).
     func pinOf(_ serverId: String) -> Data? { saved.first { $0.id == serverId }.flatMap { try? IzmirCrypto.b64d($0.tlsPin) } }
 
+    /// Whether a saved Hermes was paired through an HTTPS proxy (its public certificate is checked, no pin).
+    func proxyOf(_ serverId: String) -> Bool { saved.first { $0.id == serverId }?.tlsProxy ?? false }
+
     /// Show an error message.
     func showError(_ message: String) { error = message }
 
@@ -654,8 +662,10 @@ final class AppModel {
 
     // MARK: - Pairing and server settings
 
-    /// Check that [host]:[port] answers as the Izmir whose certificate is [pin]; result goes to [connectionTest].
-    func testConnection(_ host: String, _ port: String, pin: Data?, salt: Data? = nil, passphrase: String = "") {
+    /// Check that [host]:[port] answers as the Izmir whose certificate is [pin], or with [proxy] as an Izmir behind an
+    /// HTTPS proxy; result goes to [connectionTest].
+    func testConnection(_ host: String, _ port: String, pin: Data?, salt: Data? = nil, passphrase: String = "",
+                        proxy: Bool = false) {
         Task {
             guard let pin else { connectionTest = "✗ Scan or paste the pairing code first."; return }
             if salt != nil, passphrase.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -666,7 +676,7 @@ final class AppModel {
             let token = await salt.asyncMap { s in await Task.detached { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, salt: s)) }.value }
             switch Address.url(host, port) {
             case let .success(clean):
-                let session = PinnedSession(pin: pin)
+                let session = PinnedSession(pin: pin, proxy: proxy)
                 defer { session.close() }
                 do {
                     let (ms, compat) = try await IzmirApi(clean, http: session, token: token).health()
@@ -706,10 +716,11 @@ final class AppModel {
             }
             let target: Result<String, Address.Invalid>
             if !host.trimmingCharacters(in: .whitespaces).isEmpty { target = Address.url(host, port) }
-            else if !pairing.address.isEmpty { target = Address.url(pairing.address, String(Address.defaultPort)) }
+            else if !pairing.address.isEmpty { target = Address.url(pairing.address, Address.defaultPort(proxy: pairing.proxy)) }
             else { throw NetError("This code has no address: enter the Hermes machine's address.") }
             let clean = try target.get()
-            let session = PinnedSession(pin: pairing.tlsPin) // trust only the certificate named in the QR
+            // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
+            let session = PinnedSession(pin: pairing.tlsPin, proxy: pairing.proxy)
             defer { session.close() }
             let token = pairing.salt != nil ? IzmirCrypto.apiToken(psk) : nil // lets this device in before pairing
             _ = try await IzmirApi(clean, http: session, token: token).health()
@@ -729,7 +740,7 @@ final class AppModel {
             let label = !typed.isEmpty ? typed : (old?.name ?? URLComponents(string: clean)?.host ?? "Hermes")
             let server = SavedServer(id: old?.id ?? UUID().uuidString, name: label, url: clean, deviceId: paired.deviceId,
                                      sealedKeys: try Secrets.seal(paired.keyring.toJSON()), tlsPin: IzmirCrypto.b64e(pairing.tlsPin),
-                                     postQuantum: paired.keyring.pq)
+                                     postQuantum: paired.keyring.pq, tlsProxy: pairing.proxy)
             if let old {
                 self.stopServer(old.id)
                 // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry

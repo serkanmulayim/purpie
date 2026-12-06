@@ -158,11 +158,43 @@ struct CryptoVectorsTests {
         // A wrong passphrase can't open the answer.
         let wrong = try IzmirCrypto.Handshake(text, eph: app, psk: IzmirCrypto.passphraseKey("wrong passphrase", salt: text.salt!))
         #expect(throws: CryptoError.self) { try wrong.finish(answer) }
-        // A flag this app does not know is refused with an update hint.
+        // A flag this app does not know (any bit above the three defined) is refused with an update hint.
         let raw = try IzmirCrypto.b64d(String(p.s("pairing_text").dropFirst(IzmirCrypto.pairPrefix.count)))
-        let proxy = IzmirCrypto.pairPrefix + IzmirCrypto.b64e(raw + [IzmirCrypto.qrTlsProxy])
-        #expect(throws: CryptoError("This pairing code needs a newer app; update Purpie.")) {
-            try IzmirCrypto.parsePairing(proxy)
+        for flags: UInt8 in [0x08, 0x10, 0x80, 0x09] {
+            let unknown = IzmirCrypto.pairPrefix + IzmirCrypto.b64e(raw + [flags])
+            #expect(throws: CryptoError("This pairing code needs a newer app; update Purpie.")) {
+                try IzmirCrypto.parsePairing(unknown)
+            }
+        }
+    }
+
+    /// The HTTPS proxy route: Izmir's pairing texts with the proxy flag, alone and with the other two flags.
+    @Test func pairingTextsOfTheProxyRoute() throws {
+        let p = v["pairing"]!, pp = v["passphrase"]!, x = v["proxy"]!, q = v["post_quantum"]!
+        let plain = try IzmirCrypto.parsePairing(x.s("pairing_text"))
+        #expect(plain.proxy && plain.address == x.s("address") && plain.code == "ABCD-EFGH")
+        #expect(plain.salt == nil && plain.pqFingerprint == nil)
+        let phrase = try IzmirCrypto.parsePairing(x.s("pairing_text_passphrase"))
+        #expect(phrase.proxy && phrase.salt == hex(pp.s("salt")) && phrase.pqFingerprint == nil)
+        let every = try IzmirCrypto.parsePairing(q.s("pairing_text_proxy_passphrase"))
+        #expect(every.proxy && every.address == x.s("address"))
+        #expect(every.salt == hex(pp.s("salt")) && every.pqFingerprint == hex(q.s("fingerprint")))
+        // The flag changes nothing else: the same server key and the same certificate fingerprint as without it.
+        let direct = try IzmirCrypto.parsePairing(p.s("pairing_text"))
+        for text in [plain, phrase, every] {
+            #expect(text.serverKey == direct.serverKey)
+            #expect(IzmirCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
+        }
+        // The texts of the other routes carry no proxy flag.
+        for text in [p.s("pairing_text"), pp.s("pairing_text"), q.s("pairing_text"), q.s("pairing_text_passphrase")] {
+            #expect(try !IzmirCrypto.parsePairing(text).proxy)
+        }
+        // The flag adds no bytes: a proxy text with a byte more or less is damaged.
+        let raw = [UInt8](try IzmirCrypto.b64d(String(x.s("pairing_text").dropFirst(IzmirCrypto.pairPrefix.count))))
+        for changed in [raw + [0], Array(raw.dropLast(2))] {
+            #expect(throws: CryptoError("This pairing code is damaged; show a new one.")) {
+                try IzmirCrypto.parsePairing(IzmirCrypto.pairPrefix + IzmirCrypto.b64e(Data(changed)))
+            }
         }
     }
 

@@ -13,12 +13,12 @@ object AppState {
     val cursors = ConcurrentHashMap<String, Long>() // chatKey → last sync cursor seen by the open app
 }
 
-/** A client for a saved Hermes at [url] with its keys and pinned certificate; null if they cannot be unsealed. */
+/** A client for a saved Hermes at [url] with its keys and its kind of certificate check; null if the keys cannot be unsealed. */
 fun apiFor(server: SavedServer, url: String = server.url, readTimeoutSeconds: Long = 40,
            onKeysChanged: (Keyring) -> Unit = {}): IzmirApi? {
     val ring = Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it) { alias, kem, dsa -> KeystoreDeviceKeys.load(alias, kem, dsa) } } ?: return null
     return IzmirApi(url, ring, onKeysChanged = { onKeysChanged(ring) },
-        http = IzmirApi.pinned(IzmirCrypto.b64d(server.tlsPin), readTimeoutSeconds))
+        http = IzmirApi.client(IzmirCrypto.b64d(server.tlsPin), server.tlsProxy, readTimeoutSeconds))
 }
 
 /** Store a server's keyring again after new KEKs arrived (a rotation on the Hermes machine). */

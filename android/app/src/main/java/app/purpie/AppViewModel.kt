@@ -121,7 +121,11 @@ data class ServerUi(
     val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
     val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
     val ntfy: Boolean = false, // this Hermes has notifications through ntfy on (experimental)
+    val tlsProxy: Boolean = false, // paired through an HTTPS proxy: its public certificate is checked, no pin
 ) {
+    /** The Settings line about which HTTPS certificate this phone accepts for this Hermes. */
+    fun httpsLine(): String = if (tlsProxy) HTTPS_PROXY else HTTPS_PINNED
+
     /** The Settings line about post-quantum cryptography (PQC) in this pairing; [sdk]: this phone's API level. */
     fun postQuantumLine(sdk: Int): String = when {
         postQuantum -> "This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256."
@@ -186,6 +190,13 @@ data class UiState(
 
 /** Milliseconds given to revoking this phone's entry on Izmir before its keys are deleted (the Hermes may be unreachable). */
 private const val OLD_ENTRY_WAIT_MS = 8_000L
+
+/** Settings line for a Hermes reached directly or through a forwarder: only its own certificate is accepted. */
+const val HTTPS_PINNED = "HTTPS: this phone accepts only Izmir's own certificate, the one named in the pairing code."
+
+/** Settings line for a Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way. */
+const val HTTPS_PROXY = "HTTPS through a proxy: this phone checks the proxy's certificate against public certificate " +
+    "authorities and the host name. The proxy cannot read or change messages: they stay end-to-end encrypted and signed."
 
 /** Notices older than this (seconds) are not shown: they would arrive after the fact. */
 const val NOTICE_FRESH_S = 600.0
@@ -310,7 +321,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Stored server → UI row. */
-    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqNoticeClosed = pqNoticeClosed)
+    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqNoticeClosed = pqNoticeClosed,
+        tlsProxy = tlsProxy)
 
     /** Update one server's UI row. */
     private fun updateServer(id: String, change: (ServerUi) -> ServerUi) =
@@ -529,6 +541,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The certificate pin of a paired server (to test a new address against the same Izmir). */
     fun pinOf(serverId: String): ByteArray? = saved.firstOrNull { it.id == serverId }?.let { IzmirCrypto.b64d(it.tlsPin) }
 
+    /** Whether a saved Hermes was paired through an HTTPS proxy (its public certificate is checked, no pin). */
+    fun proxyOf(serverId: String): Boolean = saved.firstOrNull { it.id == serverId }?.tlsProxy == true
+
     /** Show an error message. */
     fun showError(message: String) = _state.update { it.copy(error = message) }
 
@@ -681,9 +696,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Check that [host]:[port] answers as the Izmir whose certificate is [pin] (from the pairing QR, or the paired
-     * server's); result goes to [UiState.connectionTest].
+     * server's), or with [proxy] as an Izmir behind an HTTPS proxy; result goes to [UiState.connectionTest].
      */
-    fun testConnection(host: String, port: String, pin: ByteArray?, salt: ByteArray? = null, passphrase: String = "") {
+    fun testConnection(host: String, port: String, pin: ByteArray?, salt: ByteArray? = null, passphrase: String = "",
+                       proxy: Boolean = false) {
         viewModelScope.launch {
             if (pin == null) {
                 _state.update { it.copy(connectionTest = "✗ Scan or paste the pairing code first.") }
@@ -697,7 +713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val token = salt?.let { withContext(Dispatchers.Default) { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, it)) } }
             val text = Address.url(host, port).fold(
                 onSuccess = { clean ->
-                    runCatching { IzmirApi(clean, null, http = IzmirApi.pinned(pin), token = token).health() }.fold(
+                    runCatching { IzmirApi(clean, null, http = IzmirApi.client(pin, proxy), token = token).health() }.fold(
                         onSuccess = { (ms, compat) -> "✓ Izmir server reachable ($ms ms)" +
                             (compat.notice?.let { "\n⚠ $it" } ?: "") },
                         onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
@@ -720,10 +736,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Default) { IzmirCrypto.passphraseKey(passphrase, salt) }
         } ?: ByteArray(0)
         val clean = (if (host.isNotBlank()) Address.url(host, port) else if (pairing.address.isNotBlank())
-            Address.url(pairing.address, Address.DEFAULT_PORT.toString())
+            Address.url(pairing.address, Address.defaultPort(pairing.proxy))
         else Result.failure(IllegalArgumentException("This code has no address: enter the Hermes machine's address."))
             ).getOrThrow()
-        val client = IzmirApi.pinned(pairing.tlsPin) // trust only the certificate named in the QR
+        // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
+        val client = IzmirApi.client(pairing.tlsPin, pairing.proxy)
         val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
         IzmirApi(clean, http = client, token = token).health()
         // Post-quantum when Izmir offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
@@ -739,7 +756,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val old = saved.firstOrNull { it.id == repairId }
         val label = name.trim().ifEmpty { old?.name ?: runCatching { URI(clean).host }.getOrNull() ?: "Hermes" }
         val server = SavedServer(old?.id ?: UUID.randomUUID().toString(), label, clean, paired.deviceId,
-            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null)
+            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null,
+            tlsProxy = pairing.proxy)
         if (old != null) {
             stopServer(old.id)
             // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry paired

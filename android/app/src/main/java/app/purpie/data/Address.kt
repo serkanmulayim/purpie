@@ -5,6 +5,7 @@ import java.net.URI
 /** Where a Hermes is reached: a host name or IP address and a port (LAN, a VPN such as Tailscale, or a tunnel). */
 object Address {
     const val DEFAULT_PORT = 8790 // Izmir's default port
+    const val PROXY_PORT = 443 // the port of an HTTPS proxy (e.g. Cloudflare Tunnel)
     private val HOST_RE = Regex("^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$") // names and IPv4 addresses
 
     /**
@@ -28,6 +29,9 @@ object Address {
         }
         return Result.success("https://$h:$number")
     }
+
+    /** The port used when an address names none: an HTTPS proxy answers on 443, Izmir itself on its own port. */
+    fun defaultPort(proxy: Boolean): String = (if (proxy) PROXY_PORT else DEFAULT_PORT).toString()
 
     /** Host and port of a saved base URL (for editing it again). */
     fun parts(url: String): Pair<String, String> {

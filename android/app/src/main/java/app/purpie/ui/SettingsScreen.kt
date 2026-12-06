@@ -165,6 +165,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                 onSuccess = { p ->
                     (if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below.") +
                         (if (p.salt != null) " Needs the passphrase (section 3)." else "") +
+                        (if (p.proxy) " Goes through an HTTPS proxy: its certificate is checked against public certificate authorities." else "") +
                         // Izmir pairs in post-quantum mode with phones that support it: say which way this phone will pair.
                         when {
                             p.pqFingerprint == null -> ""
@@ -178,7 +179,10 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
                 val target = host.ifBlank { parsed.getOrNull()?.address ?: "" }
-                vm.testConnection(target, port, parsed.getOrNull()?.tlsPin, parsed.getOrNull()?.salt, passphrase)
+                val proxy = parsed.getOrNull()?.proxy == true
+                // The code's own address may name no port: a proxy answers on 443, not on Izmir's port.
+                vm.testConnection(target, if (host.isBlank()) Address.defaultPort(proxy) else port,
+                    parsed.getOrNull()?.tlsPin, parsed.getOrNull()?.salt, passphrase, proxy)
             }) { Text("Test connection") }
             Button(onClick = { vm.pair(pairing, host, port, name, repairId, passphrase) },
                 enabled = !state.busy && parsed.isSuccess) { Text("Pair") }
@@ -301,7 +305,8 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                 android.net.Uri.parse(RELEASES_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("All releases") }
         Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-        Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
+        Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate " +
+            "(or a proxy's public one, when Hermes is set up that way). " +
             "This phone's keys sign every request and receive the encryption keys; a Hermes's settings say where they are kept.")
         Note("Without background notifications, Purpie syncs only while it is open (no background battery use).")
     }
@@ -320,13 +325,14 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
         Section("Address")
         AddressFields(host, port, onHost = { host = it }, onPort = { port = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { vm.testConnection(host, port, vm.pinOf(serverId)) }) { Text("Test connection") }
+            OutlinedButton(onClick = { vm.testConnection(host, port, vm.pinOf(serverId), proxy = vm.proxyOf(serverId)) }) { Text("Test connection") }
             Button(onClick = { vm.saveServerConnection(serverId, host, port) }, enabled = !state.busy) { Text("Save") }
         }
         TestResult(state)
         HorizontalDivider(Modifier.padding(top = 16.dp))
         Section("This phone")
         Note(if (server.online) "Online." else (server.problem ?: "Connecting…"))
+        Note(server.httpsLine())
         Note(server.postQuantumLine(app.purpie.TestHooks.sdkInt()))
         // Read from the Keystore when the screen opens: where the keys are differs from phone to phone.
         remember(serverId) { vm.keyPlaces(serverId) }?.let { Note(it.line()) }

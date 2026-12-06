@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Purpie talks HTTPS to Izmir and trusts only the certificate named in the pairing QR (pinned in IzmirApi),
-     so no plain HTTP is needed. -->
+<!-- Purpie talks HTTPS to Izmir and trusts only the certificate named in the pairing QR (pinned in IzmirApi), or,
+     for a Hermes behind an HTTPS proxy, the system's certificate authorities (not ones the user added): no plain
+     HTTP is needed. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
 </network-security-config>

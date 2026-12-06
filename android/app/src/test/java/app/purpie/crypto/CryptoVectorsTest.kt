@@ -177,11 +177,54 @@ class CryptoVectorsTest {
         assertThrows(CryptoException::class.java) {
             wrong.finish(Json.parseToJsonElement("""{"epk":"${p.s("server_epk")}","box":"${pp.s("resp_box")}"}""").jsonObject)
         }
-        // A flag this app does not know is refused with an update hint.
+        // A flag this app does not know (any bit above the three defined) is refused with an update hint.
         val raw = IzmirCrypto.b64d(p.s("pairing_text").removePrefix(IzmirCrypto.PAIR_PREFIX))
-        val proxy = IzmirCrypto.PAIR_PREFIX + IzmirCrypto.b64e(raw + byteArrayOf(IzmirCrypto.QR_TLS_PROXY.toByte()))
-        assertEquals("This pairing code needs a newer app; update Purpie.",
-            assertThrows(CryptoException::class.java) { IzmirCrypto.parsePairing(proxy) }.message)
+        for (flags in listOf(0x08, 0x10, 0x80, 0x09)) {
+            val unknown = IzmirCrypto.PAIR_PREFIX + IzmirCrypto.b64e(raw + byteArrayOf(flags.toByte()))
+            assertEquals("This pairing code needs a newer app; update Purpie.",
+                assertThrows(CryptoException::class.java) { IzmirCrypto.parsePairing(unknown) }.message)
+        }
+    }
+
+    /** The HTTPS proxy route: Izmir's pairing texts with the proxy flag, alone and with the other two flags. */
+    @Test
+    fun pairingTextsOfTheProxyRoute() {
+        val p = v["pairing"]!!.jsonObject
+        val pp = v["passphrase"]!!.jsonObject
+        val x = v["proxy"]!!.jsonObject
+        val q = v["post_quantum"]!!.jsonObject
+        val plain = IzmirCrypto.parsePairing(x.s("pairing_text"))
+        assertTrue(plain.proxy)
+        assertEquals(x.s("address"), plain.address)
+        assertEquals("ABCD-EFGH", plain.code)
+        assertEquals(null, plain.salt)
+        assertEquals(null, plain.pqFingerprint)
+        val phrase = IzmirCrypto.parsePairing(x.s("pairing_text_passphrase"))
+        assertTrue(phrase.proxy)
+        assertArrayEquals(hex(pp.s("salt")), phrase.salt)
+        assertEquals(null, phrase.pqFingerprint)
+        val every = IzmirCrypto.parsePairing(q.s("pairing_text_proxy_passphrase"))
+        assertTrue(every.proxy)
+        assertEquals(x.s("address"), every.address)
+        assertArrayEquals(hex(pp.s("salt")), every.salt)
+        assertArrayEquals(hex(q.s("fingerprint")), every.pqFingerprint)
+        // The flag changes nothing else: the same server key and the same certificate fingerprint as without it.
+        val direct = IzmirCrypto.parsePairing(p.s("pairing_text"))
+        for (text in listOf(plain, phrase, every)) {
+            assertArrayEquals(direct.serverKey, text.serverKey)
+            assertEquals(p.s("tls_fingerprint"), IzmirCrypto.b64e(text.tlsPin))
+        }
+        // The texts of the other routes carry no proxy flag.
+        for (text in listOf(p.s("pairing_text"), pp.s("pairing_text"), q.s("pairing_text"), q.s("pairing_text_passphrase"))) {
+            assertFalse(IzmirCrypto.parsePairing(text).proxy)
+        }
+        // The flag adds no bytes: a proxy text with a byte more or less is damaged.
+        val raw = IzmirCrypto.b64d(x.s("pairing_text").removePrefix(IzmirCrypto.PAIR_PREFIX))
+        for (changed in listOf(raw + byteArrayOf(0), raw.copyOf(raw.size - 2))) {
+            assertEquals("This pairing code is damaged; show a new one.", assertThrows(CryptoException::class.java) {
+                IzmirCrypto.parsePairing(IzmirCrypto.PAIR_PREFIX + IzmirCrypto.b64e(changed))
+            }.message)
+        }
     }
 
     /** k·G on P-256 (double-and-add), to rebuild a fixed test key's public half. */

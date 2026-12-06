@@ -9,7 +9,9 @@ Android, iPhone and iPad app for chatting with your own [Hermes Agent](https://g
 [Izmir](https://github.com/serkanmulayim/izmir) plugin. There is no Purpie server: the app talks directly to your
 Hermes.
 
-- **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over pinned HTTPS.
+- **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over HTTPS pinned to Izmir's own
+  certificate. For a Hermes behind an HTTPS proxy such as Cloudflare Tunnel (Izmir's setup route 3), the app checks
+  the proxy's certificate against public certificate authorities instead; the pairing code says which.
 - **QR pairing** from `hermes izmir pair`, with the pairing passphrase when the Hermes has one; one QR covers every
   profile of that Hermes.
 - **Post-quantum cryptography (PQC)** on Android 17 or newer and iOS 26 or newer: ML-KEM-1024 and ML-DSA-87 next

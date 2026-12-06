@@ -96,8 +96,9 @@ of the app" starts the app's screen and logic again in the same process. The cam
 checked on a real phone.
 
 The unit tests cover the crypto against Izmir's shared test vectors (`shared/test-vectors/izmir-vectors.json`) in both
-[pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, addresses, sync and
-statistics. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
+[pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, the certificate check of the HTTPS proxy route, addresses, sync
+and statistics. No automated test pairs through a real HTTPS proxy: that needs a public host name (e.g. a
+Cloudflare Tunnel) and is checked by hand. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
 texts); Izmir and both apps run that same list. Key delivery, key rotation, pairing again and saving the keys are
 tested per app in both pairing modes (`KeyringTest.kt`, `KeyringTests.swift`). The API tests of both apps check that
 what a person wrote leaves the app sealed (message text, file content, file name, caption and key, chat title) and

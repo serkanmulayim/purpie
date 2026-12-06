@@ -124,7 +124,7 @@ class IzmirApi(
         private val unsigned = setOf("/v1/pair") // the only call a paired app never signs (health is signed too)
         private val clockOffsets = ConcurrentHashMap<String, Long>() // base URL → Izmir's clock minus the phone's (s)
 
-        /** Base client; read timeout above the 25 s long-poll. Servers get a pinned copy ([pinned]). */
+        /** Base client; read timeout above the 25 s long-poll. Servers get a copy made by [client]. */
         val shared: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
 
@@ -140,6 +140,18 @@ class IzmirApi(
                 .hostnameVerifier { _, _ -> true } // the pinned certificate already proves the server
                 .build()
         }
+
+        /**
+         * A client for a Hermes reached through an HTTPS proxy (e.g. Cloudflare Tunnel): the system's own check,
+         * which is public certificate authorities and the host name. No pin: the phone sees the proxy's certificate,
+         * not Izmir's. The proxy cannot read or forge anything, because content is sealed and every answer is signed.
+         */
+        fun publiclyTrusted(readTimeoutSeconds: Long = 40): OkHttpClient =
+            shared.newBuilder().readTimeout(readTimeoutSeconds, TimeUnit.SECONDS).build()
+
+        /** The client for one Hermes: [publiclyTrusted] when it was paired through a proxy, else [pinned] to [pin]. */
+        fun client(pin: ByteArray, proxy: Boolean, readTimeoutSeconds: Long = 40): OkHttpClient =
+            if (proxy) publiclyTrusted(readTimeoutSeconds) else pinned(pin, readTimeoutSeconds)
 
         /** Shown when Izmir is older than the request sent to it. */
         const val OLD_IZMIR = "This Izmir is older and cannot do this yet. On the Hermes machine: " +

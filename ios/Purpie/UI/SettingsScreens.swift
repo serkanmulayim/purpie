@@ -114,6 +114,7 @@ struct AddServerScreen: View {
                 case let .success(p):
                     Note(text: (p.address.isEmpty ? "✓ Code \(p.code). It has no address: enter it below."
                                 : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : "")
+                         + (p.proxy ? HttpsCheck.pairingNote : "")
                          // Izmir pairs in post-quantum mode with devices that support it: say which way this one will pair.
                          + (p.pqFingerprint == nil ? "" : PqNotice.pairingNote(deviceSupports: AppModel.pqSupported)))
                 case let .failure(e):
@@ -124,7 +125,10 @@ struct AddServerScreen: View {
             HStack(spacing: 12) {
                 Button("Test connection") {
                     let p = try? parsed.get()
-                    model.testConnection(host.isEmpty ? (p?.address ?? "") : host, port, pin: p?.tlsPin, salt: p?.salt, passphrase: passphrase)
+                    let proxy = p?.proxy ?? false
+                    // The code's own address may name no port: a proxy answers on 443, not on Izmir's port.
+                    model.testConnection(host.isEmpty ? (p?.address ?? "") : host, host.isEmpty ? Address.defaultPort(proxy: proxy) : port,
+                                         pin: p?.tlsPin, salt: p?.salt, passphrase: passphrase, proxy: proxy)
                 }
                 .buttonStyle(OutlineButtonStyle()).accessibilityIdentifier("testConnection")
                 Button("Pair") { model.pair(pairing, host: host, port: port, name: name, repairId: repairId, passphrase: passphrase) }
@@ -279,7 +283,8 @@ struct SettingsScreen: View {
                 .padding(.horizontal, 16).padding(.vertical, 4)
             Link("All releases", destination: releasesURL).padding(.horizontal, 16).padding(.vertical, 4)
             Note(text: "Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-            Note(text: "Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
+            Note(text: "Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate " +
+                 "(or a proxy's public one, when Hermes is set up that way). " +
                  SealingKey.settingsLine)
             Note(text: "Without background checks, Purpie syncs only while it is open.")
         }
@@ -302,7 +307,7 @@ struct ServerSettingsScreen: View {
                 SectionTitle(text: "Address")
                 AddressFields(host: $host, port: $port)
                 HStack(spacing: 12) {
-                    Button("Test connection") { model.testConnection(host, port, pin: model.pinOf(serverId)) }.buttonStyle(OutlineButtonStyle())
+                    Button("Test connection") { model.testConnection(host, port, pin: model.pinOf(serverId), proxy: model.proxyOf(serverId)) }.buttonStyle(OutlineButtonStyle())
                     Button("Save") { model.saveServerConnection(serverId, host: host, port: port) }.buttonStyle(PrimaryButtonStyle())
                         .disabled(model.busy)
                 }
@@ -311,6 +316,7 @@ struct ServerSettingsScreen: View {
                 Separator().padding(.top, 16)
                 SectionTitle(text: "This device")
                 Note(text: server.online ? "Online." : (server.problem ?? "Connecting…"))
+                Note(text: server.httpsLine)
                 Note(text: server.postQuantumLine(supported: AppModel.pqSupported))
                 Note(text: "Profiles: " + (server.profiles.isEmpty ? "none running Izmir" : server.profiles.map { "\($0.name) (\($0.id))" }
                     .joined(separator: ", ")) + ". A profile appears here once Izmir is enabled for it and the gateway restarted.")

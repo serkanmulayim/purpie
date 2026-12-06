@@ -15,6 +15,17 @@ class AddressTest {
         assertEquals("https://localhost:8791", Address.url("http://localhost:8791/", "8790").getOrThrow())
     }
 
+    /** An address without a port: Izmir's own port, or 443 for a Hermes behind an HTTPS proxy. */
+    @Test
+    fun defaultPorts() {
+        assertEquals("8790", Address.defaultPort(proxy = false))
+        assertEquals("443", Address.defaultPort(proxy = true))
+        assertEquals("https://izmir.example.com:443", Address.url("izmir.example.com", Address.defaultPort(true)).getOrThrow())
+        // A port in the address itself wins, as Izmir's setup writes it into the pairing code.
+        assertEquals("https://izmir.example.com:443", Address.url("izmir.example.com:443", Address.defaultPort(false)).getOrThrow())
+        assertEquals("https://izmir.example.com:8443", Address.url("izmir.example.com:8443", Address.defaultPort(true)).getOrThrow())
+    }
+
     /** Wrong input gets a readable reason. */
     @Test
     fun invalidAddresses() {

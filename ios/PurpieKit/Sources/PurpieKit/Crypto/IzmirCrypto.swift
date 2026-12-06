@@ -29,7 +29,7 @@ public enum IzmirCrypto {
     public static let chunkBytes = 64 * 1024 // plaintext bytes per file chunk
     public static let sealedChunkBytes = ivBytes + chunkBytes + tagBytes // bytes per full encrypted chunk
     public static let pairPrefix = "izmir1." // pairing text prefix
-    public static let qrTlsProxy: UInt8 = 0x01 // pairing flag: HTTPS ends at a proxy (not supported by this app yet)
+    public static let qrTlsProxy: UInt8 = 0x01 // pairing flag: HTTPS ends at a proxy; its certificate is checked against public authorities
     public static let qrPassphrase: UInt8 = 0x02 // pairing flag: needs the passphrase; a 16-byte salt follows the flags
     public static let qrPostQuantum: UInt8 = 0x04 // pairing flag: Izmir offers post-quantum pairing; a 48-byte fingerprint ends the text
     public static let pqV = "izmir/v2" // post-quantum mode: prefix of its AAD and signed strings, and its HKDF salt
@@ -225,9 +225,10 @@ public enum IzmirCrypto {
         public let address: String // host:port the app uses ("" = ask the user)
         public let code: String // one-time code
         public let serverKey: Data // the server's static public key (65 bytes)
-        public let tlsPin: Data // SHA-256 of the server's TLS certificate (the only one the app trusts)
+        public let tlsPin: Data // SHA-256 of Izmir's own TLS certificate (the only one the app trusts, unless [proxy])
         public let salt: Data? // passphrase salt; set when pairing needs the passphrase
         public var pqFingerprint: Data? = nil // SHA-384 of Izmir's post-quantum keys; set when Izmir offers that mode
+        public var proxy = false // HTTPS ends at a proxy: public authorities and the host name are checked, not [tlsPin]
     }
 
     /// True when this system can pair in post-quantum mode (iOS 26 or newer).
@@ -242,7 +243,7 @@ public enum IzmirCrypto {
     /// Parse a pairing text; throws if it is not one. Format: `izmir1.` + base64url of [address length]
     /// [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes]
     /// [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with the passphrase flag][post-quantum key
-    /// fingerprint, 48 bytes, only with the post-quantum flag].
+    /// fingerprint, 48 bytes, only with the post-quantum flag]. The proxy flag adds no bytes.
     public static func parsePairing(_ text: String) throws -> PairingText {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix(pairPrefix) else { throw CryptoError("This is not an Izmir pairing code.") }
@@ -253,7 +254,7 @@ public enum IzmirCrypto {
         let base = 1 + n + 9 + 33 + 32 // bytes before the optional flags
         guard raw.count >= base else { throw damaged }
         let flags = raw.count > base ? raw[base] : 0
-        if flags & ~(qrPassphrase | qrPostQuantum) != 0 {
+        if flags & ~(qrTlsProxy | qrPassphrase | qrPostQuantum) != 0 {
             throw CryptoError("This pairing code needs a newer app; update Purpie.")
         }
         let saltEnd = base + 1 + (flags & qrPassphrase != 0 ? saltBytes : 0)
@@ -265,7 +266,8 @@ public enum IzmirCrypto {
             serverKey: try decompress(Data(raw[1 + n + 9..<1 + n + 42])),
             tlsPin: Data(raw[base - 32..<base]),
             salt: flags & qrPassphrase != 0 ? Data(raw[base + 1..<saltEnd]) : nil,
-            pqFingerprint: flags & qrPostQuantum != 0 ? Data(raw[saltEnd..<expected]) : nil)
+            pqFingerprint: flags & qrPostQuantum != 0 ? Data(raw[saltEnd..<expected]) : nil,
+            proxy: flags & qrTlsProxy != 0)
     }
 
     /// The pairing passphrase as a 32-byte key, as Izmir derives it: PBKDF2-HMAC-SHA256 (600k rounds) over the UTF-8
