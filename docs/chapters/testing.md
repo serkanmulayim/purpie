@@ -180,8 +180,9 @@ What to try on each:
 3. A device paired with P-256 before (an older app version, an older system, or a Hermes that could not do
    post-quantum then): it keeps working. On Android 17 and iOS 26 or newer, a notice on Home and in Settings says
    "Your device now supports post-quantum cryptography (PQC). Pair again to use it." **Pair again** moves the
-   device to post-quantum mode; **Close** keeps the notice away until the app or the system is updated. Then
-   `hermes izmir revoke <old id>` on the Hermes machine.
+   device to post-quantum mode; **Close** keeps the notice away until the app or the system is updated. The
+   app revokes its old entry itself: `hermes izmir devices` shows it as revoked (if Izmir could not be reached
+   at that moment, `hermes izmir revoke <old id>` on the Hermes machine).
 4. A Hermes whose Python lacks the algorithms (`hermes izmir status` says so): every device pairs with P-256,
    Settings says that this Hermes does not support PQC, and the pair-again notice never appears.
 5. A Purpie build from before post-quantum pairing with a current Izmir: "This pairing code needs a newer app; update Purpie".

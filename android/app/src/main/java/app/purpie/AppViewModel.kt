@@ -497,9 +497,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (foreground) startSync()
     }
 
-    /** Delete what this phone holds for one server: cached chats, sync positions, its notifications. */
+    /** Delete what this phone holds for one server: cached chats, unsent texts, sync positions, its notifications. */
     private suspend fun dropServerData(serverId: String) {
         withContext(Dispatchers.IO) { cache.deleteServer(serverId); files.deleteServer(serverId) }
+        // Unsent texts too: after "Pair again" this id may belong to another Hermes, which must not get them.
+        outboxLock.withLock {
+            outbox = outbox.filterNot { it.serverId == serverId }
+            prefs.saveOutbox(outbox)
+        }
         cursors.keys.removeAll { it.startsWith("$serverId/") }
         app.purpie.data.AppState.cursors.keys.removeAll { it.startsWith("$serverId/") }
         Notifications.clearChats(getApplication())
@@ -729,6 +734,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null)
         if (old != null) {
             stopServer(old.id)
+            // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry paired
+            // with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes izmir revoke`.
+            apis[old.id]?.let { api -> withContext(Dispatchers.IO) { runCatching { api.revokeSelf() } } }
             deleteDeviceKeys(old)
             dropServerData(old.id) // a new pairing starts from Hermes again
         }
@@ -779,8 +787,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         cursors.keys.removeAll { it.startsWith("$serverId/") }
         saved = saved.filterNot { it.id == serverId }
         prefs.saveServers(saved)
-        outbox = outbox.filterNot { it.serverId == serverId }
-        prefs.saveOutbox(outbox)
         val next = saved.firstOrNull()?.id
         _state.update { s ->
             s.copy(servers = s.servers.filterNot { it.id == serverId },

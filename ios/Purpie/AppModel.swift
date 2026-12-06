@@ -490,9 +490,12 @@ final class AppModel {
         }
     }
 
-    /// Delete what this device holds for one server: cached chats, sync positions, its notifications.
+    /// Delete what this device holds for one server: cached chats, unsent texts, sync positions, its notifications.
     private func dropServerData(_ serverId: String) async {
         await io { [cache = self.cache, files = self.files] in cache.deleteServer(serverId); files.deleteServer(serverId) }
+        // Unsent texts too: after "Pair again" this id may belong to another Hermes, which must not get them.
+        outbox.removeAll { $0.serverId == serverId }
+        prefs.outbox = outbox
         cursors = cursors.filter { !$0.key.hasPrefix("\(serverId)/") }
         prefs.cursors = prefs.cursors.filter { !$0.key.hasPrefix("\(serverId)/") }
         Notifier.clearChats()
@@ -676,6 +679,18 @@ final class AppModel {
         }
     }
 
+    private static let oldEntryWait = 8.0 // seconds given to revoking the old entry (its address may be gone)
+
+    /// Run `work` and return when it ends or after `seconds`, whichever is first (the work is cancelled then).
+    private static func within(_ seconds: Double, _ work: @escaping @Sendable () async -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await work() }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     /// Pair with a pairing text (QR content from `hermes izmir pair`), or pair [repairId] again; selects it. The
     /// address comes from the QR unless [host] is filled in. [passphrase]: when the QR says Izmir has one.
     func pair(_ pairingText: String, host: String, port: String, name: String, repairId: String? = nil, passphrase: String = "") {
@@ -716,6 +731,9 @@ final class AppModel {
                                      postQuantum: paired.keyring.pq)
             if let old {
                 self.stopServer(old.id)
+                // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry
+                // paired with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes izmir revoke`.
+                if let oldApi = self.apis[old.id] { await Self.within(Self.oldEntryWait) { try? await oldApi.revokeSelf() } }
                 self.deleteDeviceKeys(old)
                 await self.dropServerData(old.id) // a new pairing starts from Hermes again
             }
@@ -768,8 +786,6 @@ final class AppModel {
             self.sessions.removeValue(forKey: serverId)?.close()
             self.saved = self.saved.filter { $0.id != serverId }
             self.prefs.servers = self.saved
-            self.outbox = self.outbox.filter { $0.serverId != serverId }
-            self.prefs.outbox = self.outbox
             self.servers = self.servers.filter { $0.id != serverId }
             if self.selectedServerId == serverId { self.selectedServerId = self.saved.first?.id }
             self.screen = self.saved.isEmpty ? .addServer() : .home

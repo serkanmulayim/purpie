@@ -375,6 +375,11 @@ class IzmirApi(
         }
     }
 
+    /** Revoke this phone's own entry at Izmir (after pairing again, so the old entry does not stay usable). */
+    suspend fun revokeSelf() {
+        call("DELETE", "/v1/device")
+    }
+
     /** Turn this phone's ntfy notifications off at this Hermes: Izmir forgets its topic and posts nothing to it. */
     suspend fun notificationsOff() {
         call("DELETE", "/v1/notifications")

@@ -142,6 +142,7 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/p/work" where request.httpMethod == "PATCH":
             (code, answer) = (200, #"{"profile":{"id":"work","name":"Office","voice":true}}"#)
         case "/v1/p/work" where request.httpMethod == "DELETE": (code, answer) = (200, #"{"removed":"work"}"#)
+        case "/v1/device" where request.httpMethod == "DELETE": (code, answer) = (200, #"{"revoked":true}"#)
         case "/v1/p/default" where request.httpMethod == "DELETE":
             (code, answer) = (409, #"{"error":{"code":"last_profile","message":"This is the only profile served."}}"#)
         default: (code, answer) = (404, #"{"error":{"code":"not_found","message":"x"}}"#)
@@ -162,6 +163,15 @@ final class FakeIzmir: Transport, @unchecked Sendable {
 /// The Izmir client against a fake encrypting server: pairing, request signing, opening, key rotation.
 struct IzmirApiTests {
     let base = "https://\(UUID().uuidString.lowercased()).test:8790" // fake base URL, its own per test (clock offsets are per URL)
+
+    /// A device revokes its own entry with a signed request.
+    @Test func revokesItsOwnEntry() async throws {
+        let server = FakeIzmir()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
+        try await IzmirApi(base, keyring: paired.keyring, http: server).revokeSelf()
+        #expect(server.seen.last?.httpMethod == "DELETE" && server.seen.last?.url?.path == "/v1/device")
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Signature") != nil)
+    }
 
     /// Renaming and removing a profile are signed requests; refusals and an older Izmir give readable reasons.
     @Test func profileRenameAndRemove() async throws {

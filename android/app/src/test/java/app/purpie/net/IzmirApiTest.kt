@@ -189,6 +189,7 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/p/work" && request.method == "PATCH" ->
                 200 to """{"profile":{"id":"work","name":"Office","voice":true}}"""
             request.url.encodedPath == "/v1/p/work" && request.method == "DELETE" -> 200 to """{"removed":"work"}"""
+            request.url.encodedPath == "/v1/device" && request.method == "DELETE" -> 200 to """{"revoked":true}"""
             request.url.encodedPath == "/v1/p/default" && request.method == "DELETE" ->
                 409 to """{"error":{"code":"last_profile","message":"This is the only profile served."}}"""
             else -> 404 to """{"error":{"code":"not_found","message":"x"}}"""
@@ -212,6 +213,17 @@ class IzmirApiTest {
                 }
             }
         }
+    }
+
+    /** A phone revokes its own entry with a signed request. */
+    @Test
+    fun revokesItsOwnEntry() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
+        api.revokeSelf()
+        assertEquals("DELETE /v1/device", seen.last().method + " " + seen.last().url.encodedPath)
+        assertTrue(seen.last().headers["X-Izmir-Signature"] != null)
     }
 
     /** Renaming and removing a profile are signed requests; refusals and an older Izmir give readable reasons. */

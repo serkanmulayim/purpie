@@ -362,6 +362,11 @@ public final class IzmirApi: Sendable {
         }
     }
 
+    /// Revoke this device's own entry at Izmir (after pairing again, so the old entry does not stay usable).
+    public func revokeSelf() async throws {
+        _ = try await call("DELETE", "/v1/device")
+    }
+
     /// Turn this device's ntfy notifications off at this Hermes: Izmir forgets its topic and posts nothing to it.
     public func notificationsOff() async throws {
         _ = try await call("DELETE", "/v1/notifications")
