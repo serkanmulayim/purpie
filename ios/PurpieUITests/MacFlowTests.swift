@@ -12,6 +12,12 @@ final class MacFlowTests: EchoTestCase {
         #endif
     }
 
+    /// Quit the tested app: left open, its window (paired with the test gateway) is taken for the installed Purpie.
+    override func tearDown() {
+        super.tearDown()
+        app?.terminate()
+    }
+
     /// A text box with several lines (the pairing text, the message box) is a text view on the Mac.
     private func box(_ id: String) -> XCUIElement { app.textViews[id] }
 
