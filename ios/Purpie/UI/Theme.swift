@@ -153,8 +153,17 @@ struct Note: View {
     let text: String // the note
 
     var body: some View {
-        Text(LocalizedStringKey(text)).font(.footnote).foregroundStyle(c.secondary)
+        Text(Self.styled(text)).font(.footnote).foregroundStyle(c.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 3)
+    }
+
+    /// The note with its inline marks (`code`, emphasis) but without links. Some notes contain text from a pairing
+    /// code or from a server's answer; a link written there must not become something to tap.
+    static func styled(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var note = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        for range in note.runs.filter({ $0.link != nil }).map(\.range) { note[range].link = nil }
+        return note
     }
 }
 

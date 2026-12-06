@@ -56,6 +56,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         -> UNNotificationPresentationOptions { [] }
 }
 
+/// A window above everything the app shows (sheets and full-screen views included). It hides the content while the
+/// app is not in front and the app lock is on.
+@MainActor
+final class PrivacyCover {
+    static let shared = PrivacyCover() // the one cover of the app
+    private var window: UIWindow? // the cover's window while it is shown
+
+    /// Show the cover with [content], or take it away.
+    func set<V: View>(_ shown: Bool, content: () -> V) {
+        guard shown else {
+            window?.isHidden = true
+            window = nil
+            return
+        }
+        guard window == nil,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let cover = UIWindow(windowScene: scene)
+        cover.windowLevel = .alert + 1 // above sheets, full-screen views and alerts
+        cover.rootViewController = UIHostingController(rootView: content())
+        cover.isUserInteractionEnabled = false
+        cover.isHidden = false
+        window = cover
+    }
+}
+
 /// Root: picks the screen from state, and shows errors, the notice banner and short confirmations.
 struct RootView: View {
     @Environment(AppModel.self) private var model // app state
@@ -91,6 +116,11 @@ struct RootView: View {
                     .padding(.horizontal, 24).padding(.bottom, 90).transition(.opacity)
             }
             if model.lock.on, phase != .active { LockCover() } // no content in the app switcher
+        }
+        // The same cover in a window above everything: a sheet or a full-screen view is drawn above this view, so
+        // the cover in it alone would leave an open sheet's content in the app switcher's picture.
+        .onChange(of: model.lock.on && phase != .active, initial: true) { _, covered in
+            PrivacyCover.shared.set(covered) { LockCover().environment(\.chat, c) }
         }
         .environment(\.chat, c)
         .tint(c.accent)
