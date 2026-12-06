@@ -13,7 +13,7 @@ enum TestHooks {
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         Keychain.deleteAll()
         let fm = FileManager.default
-        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = AppFolders.support
         for name in ["chat-cache.db", "chat-cache.db-wal", "chat-cache.db-shm", "file-cache"] {
             try? fm.removeItem(at: support.appendingPathComponent(name))
         }
@@ -47,4 +47,26 @@ enum TestHooks {
     /// Release builds: the system dialog is shown.
     static var authResult: Bool? { nil }
     #endif
+}
+
+/// Where the app keeps its files (the chat cache and downloaded files).
+enum AppFolders {
+    /// iPhone and iPad: the app's own Application Support folder. The Mac app is not in a sandbox, so that folder is
+    /// the one every Mac app shares: there it is a folder named after the app's id inside it.
+    static let support: URL = {
+        let fm = FileManager.default
+        let shared = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        guard Platform.isMac, let id = Bundle.main.bundleIdentifier else { return shared }
+        let own = shared.appendingPathComponent(id)
+        if !fm.fileExists(atPath: own.path) {
+            try? fm.createDirectory(at: own, withIntermediateDirectories: true)
+            // The first Mac builds kept their files in the shared folder itself: the app with the real id takes them over.
+            if id == "app.purpie" {
+                for name in ["chat-cache.db", "chat-cache.db-wal", "chat-cache.db-shm", "file-cache"] {
+                    try? fm.moveItem(at: shared.appendingPathComponent(name), to: own.appendingPathComponent(name))
+                }
+            }
+        }
+        return own
+    }()
 }

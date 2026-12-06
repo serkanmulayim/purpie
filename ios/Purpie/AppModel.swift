@@ -147,7 +147,7 @@ final class AppModel {
 
     /// Open the stores and read the saved state.
     init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = AppFolders.support
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         cache = ChatCache(url: support.appendingPathComponent("chat-cache.db"))
         files = FileStore(base: support, tempBase: FileManager.default.temporaryDirectory)

@@ -58,7 +58,7 @@ enum Notifier {
         let choices = prefs.notify
         defer { schedule(choices.background) }
         guard choices.background, choices.replies || choices.approvals else { return }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = AppFolders.support
         let cache = ChatCache(url: support.appendingPathComponent("chat-cache.db"))
         var cursors = prefs.cursors
         for server in prefs.servers {

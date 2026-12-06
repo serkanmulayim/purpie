@@ -134,7 +134,18 @@ generated project, and the GitHub check refuses any other commit. After changing
 With a free Apple account, the app on the device stops opening after 7 days: press **Run** again.
 
 The Mac app is the same code built with Mac Catalyst: `macos/scripts/build.sh` builds `macos/build/Purpie.app`
-(`--install` copies it to `/Applications`). It has no automated tests of its own; pairing there is by pasted text.
+(`--install` copies it to `/Applications`). Pairing there is by pasted text. Its tests: `MAC=1 ios/scripts/e2e.sh`
+(`PurpieUITests/MacFlowTests.swift`, against the echo gateway like the tests below). They use this Mac's keyboard and
+pointer while they run, about a minute. The tested build has the id `app.purpie.test` and its own settings, files and
+keys, so an installed Purpie keeps its pairing and chats.
+
+| Mac test | Checks |
+|---|---|
+| Pairing is by pasted text only | no QR scanning section; the pasted code alone pairs, with the address fields empty |
+| Return sends | Return sends and empties the box; the message bar has no camera button |
+| Shift+Return starts a new line | nothing is sent; Return then sends both lines as one message |
+
+Not covered by a test on the Mac: recording a voice message (it needs the microphone permission dialog).
 
 Automated tests:
 
@@ -142,6 +153,7 @@ Automated tests:
 |---|---|---|
 | Crypto, protocol, cache, voice | `cd ios/PurpieKit && swift test` | nothing else |
 | The whole app against a real Izmir | `ios/scripts/e2e.sh` | Xcode, XcodeGen |
+| The Mac app's own behaviour | `MAC=1 ios/scripts/e2e.sh` | Xcode, XcodeGen, your Apple team |
 
 `e2e.sh` finds `../izmir` and `../hermes-agent` (or downloads them, Hermes at Izmir's pinned commit), starts Izmir's
 echo gateway (the real Izmir, with an echo instead of a model), makes one pairing code per test and runs the UI tests on

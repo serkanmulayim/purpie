@@ -216,8 +216,14 @@ struct ChatScreen: View {
         .padding(.horizontal, 8).padding(.vertical, 6)
     }
 
-    /// Whether a Shift key of a hardware keyboard is held down right now.
+    /// Whether a Shift key is held down right now (Mac app). Asked from the Mac's own modifier-key state, which
+    /// UIKit does not offer: AppKit's NSEvent is in every Mac Catalyst app and is reached by name. The keyboard
+    /// itself is asked too, in case that state is not given.
     private static var shiftIsDown: Bool {
+        let shiftFlag: UInt = 1 << 17 // NSEvent.ModifierFlags.shift
+        if let flags = (NSClassFromString("NSEvent") as AnyObject?)?.value(forKey: "modifierFlags") as? UInt, flags & shiftFlag != 0 {
+            return true
+        }
         guard let keys = GCKeyboard.coalesced?.keyboardInput else { return false }
         return keys.button(forKeyCode: .leftShift)?.isPressed == true || keys.button(forKeyCode: .rightShift)?.isPressed == true
     }
@@ -254,11 +260,12 @@ struct ChatScreen: View {
                         .padding(.vertical, 13).padding(.trailing, 14)
                         .accessibilityIdentifier("message")
                         // The Mac app, like desktop chat apps: Return sends, Shift+Return starts a new line. The text
-                        // box takes the Return key itself (a key handler never sees it), so the new line it adds is
-                        // what is watched for, and the keyboard is asked whether Shift is down.
+                        // box takes the Return key itself (neither a key handler of this view nor a key command of
+                        // the app gets it: both were tried), so the new line it adds is what is watched for.
                         .onChange(of: input) { old, new in
-                            guard Platform.isMac, new.count == old.count + 1, new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1,
-                                  !Self.shiftIsDown else { return }
+                            guard Platform.isMac, new.count == old.count + 1,
+                                  new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1 else { return }
+                            if Self.shiftIsDown { return }
                             input = old
                             if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attached != nil { send() }
                         }

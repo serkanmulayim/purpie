@@ -46,6 +46,11 @@ targets:
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_KEY_CFBundleDisplayName: Purpie
         GENERATE_INFOPLIST_FILE: YES
+      configs:
+        Debug:
+          # The Mac app built for the UI tests has its own id: its settings, files and keys are apart from the
+          # installed Mac app's, which the tests' fresh starts would otherwise delete.
+          "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": app.purpie.test
     scheme:
       testTargets:
         - PurpieUITests
@@ -82,3 +87,4 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.purpie.uitests
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: YES # the UI tests also run against the Mac app

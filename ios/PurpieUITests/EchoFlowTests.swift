@@ -246,7 +246,11 @@ final class EchoFlowTests: EchoTestCase {
     }
 
     /// A tap on an ntfy notification (the link purpie://open) brings the paired app to the front, on Home.
-    func testNtfyTapLinkOpensTheApp() {
+    func testNtfyTapLinkOpensTheApp() throws {
+        // The Mac has no Home button to press and no "Open" question: this test is for iPhone and iPad.
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("Not run against the Mac app.")
+        #else
         launchFresh()
         pairByHand()
         XCUIDevice.shared.press(.home)
@@ -255,6 +259,7 @@ final class EchoFlowTests: EchoTestCase {
         if ask.waitForExistence(timeout: 3) { ask.tap() } // iOS may ask before it opens another app's link
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15 * scale), "the link did not open Purpie")
         waitForHome()
+        #endif
     }
 
     /// Flip the ntfy switch in Settings (scrolling to it first).

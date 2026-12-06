@@ -8,6 +8,7 @@
 #   IZMIR_DIR=… HERMES_AGENT_DIR=… ios/scripts/e2e.sh    # existing checkouts
 #   SHOTS=/tmp/shots ios/scripts/e2e.sh                  # also save screenshots there
 #   ONLY=testApprovalCard ios/scripts/e2e.sh             # one test
+#   MAC=1 ios/scripts/e2e.sh                             # the Mac app's tests (MacFlowTests) on this Mac
 #   TIMEOUT_SCALE=3 RETRIES=1 ios/scripts/e2e.sh         # slow machines (CI): longer waits, one retry per failed test
 set -euo pipefail
 
@@ -125,16 +126,27 @@ PAIRING=$(cd "$AGENT" && HERMES_HOME="$HOME_DIR" PYTHONPATH="$AGENT" "$PY" "$IOS
 # account needed); unsigned ones would get no Keychain, which holds the device keys.
 cd "$IOS"
 command -v xcodegen >/dev/null && xcodegen generate --quiet
-if ! xcrun simctl list devices available | grep -qF "    $DEVICE ("; then
-    DEVICE="$(xcrun simctl list devices available | grep -E "^ +iPad" | head -1 | sed -E 's/^ +(.*) \([0-9A-F-]+\).*/\1/')"
-    echo "Using the simulator $DEVICE."
+if [ "${MAC:-}" = 1 ]; then
+    # The Mac app (Mac Catalyst), no simulator: the tests use this Mac's keyboard and pointer while they run. The
+    # tested build has the id app.purpie.test, so an installed Purpie keeps its pairing and chats.
+    DESTINATION="platform=macOS,variant=Mac Catalyst"
+    SUITE="${SUITE:-MacFlowTests}"
+    EXTRA="-allowProvisioningUpdates"
+else
+    if ! xcrun simctl list devices available | grep -qF "    $DEVICE ("; then
+        DEVICE="$(xcrun simctl list devices available | grep -E "^ +iPad" | head -1 | sed -E 's/^ +(.*) \([0-9A-F-]+\).*/\1/')"
+        echo "Using the simulator $DEVICE."
+    fi
+    xcrun simctl boot "$DEVICE" 2>/dev/null || true
+    xcrun simctl uninstall "$DEVICE" app.purpie 2>/dev/null || true
+    DESTINATION="platform=iOS Simulator,name=$DEVICE"
+    SUITE="${SUITE:-EchoFlowTests}"
+    EXTRA=""
 fi
-xcrun simctl boot "$DEVICE" 2>/dev/null || true
-xcrun simctl uninstall "$DEVICE" app.purpie 2>/dev/null || true
 TEST_RUNNER_PAIRING="$PAIRING" TEST_RUNNER_HOST=127.0.0.1 TEST_RUNNER_PORT="$PORT" TEST_RUNNER_SHOTS="${SHOTS:-}" \
     TEST_RUNNER_CONTROL="$CONTROL" TEST_RUNNER_TIMEOUT_SCALE="${TIMEOUT_SCALE:-1}" \
-    xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination "platform=iOS Simulator,name=$DEVICE" \
+    xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination "$DESTINATION" $EXTRA \
     -disableAutomaticPackageResolution \
-    ${ONLY:+-only-testing:PurpieUITests/EchoFlowTests/$ONLY} \
+    -only-testing:"PurpieUITests/$SUITE${ONLY:+/$ONLY}" \
     ${RETRIES:+-retry-tests-on-failure -test-iterations $((RETRIES + 1))} -derivedDataPath build/dd -resultBundlePath "$WORK/result-$(date +%s).xcresult" test 2>&1 | tee "$WORK/xcodebuild.log" | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)"
 exit "${PIPESTATUS[0]}"
