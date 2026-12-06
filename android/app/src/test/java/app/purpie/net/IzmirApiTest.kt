@@ -35,7 +35,7 @@ class IzmirApiTest {
     private val seen = mutableListOf<RecordedRequest>() // requests, in order
     private var skewSeconds = 0L // the fake server's clock minus the real one
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
-    private var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    private var oldIzmir = false // answer health unsigned even when it comes signed (someone who is not this Izmir)
     private var refusal: String? = null // answer every signed call with a signed 401 that has this error object
     private val oldKey = """{"error":{"code":"old_key","message":"Fetch the keys and send it again."}}""" // Izmir's refusal
     private var refuseEccOnly = false // the setup setting that refuses phones without post-quantum cryptography
@@ -438,8 +438,8 @@ class IzmirApiTest {
         assertTrue(!IzmirApi(base(), null).revoked(revoked)) // not paired: nothing to revoke
     }
 
-    /** Before pairing, health and pair carry the passphrase token; a paired app signs health (an older Izmir may answer
-     * it unsigned), and never sends the token. */
+    /** Before pairing, health and pair carry the passphrase token; a paired app signs health, accepts only a signed
+     * answer to it, and never sends the token. */
     @Test
     fun tokenBeforePairingSignedHealthAfter() = runTest {
         serve()
@@ -453,8 +453,11 @@ class IzmirApiTest {
         assertEquals(Compat.OK, api.health().second)
         assertEquals("d1", seen.last().headers["X-Izmir-Device"])
         assertEquals(null, seen.last().headers["X-Izmir-Token"])
+        // A health answer without Izmir's signature is refused like any other answer: anyone on the network could
+        // make it, e.g. to show "online" or a protocol notice of their choice.
         oldIzmir = true
-        assertEquals(Compat.OK, api.health().second) // unsigned health answer from an Izmir before signed health
+        val unsigned = assertThrows(java.io.IOException::class.java) { kotlinx.coroutines.runBlocking { api.health() } }
+        assertTrue(unsigned !is ApiException && unsigned.message!!.contains("not signed"))
     }
 
     /** A wrong code gives the server's message; a bare 401 gets a plain explanation. */

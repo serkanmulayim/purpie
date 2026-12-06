@@ -217,8 +217,6 @@ class IzmirApi(
                         "Check the address.")
                 }
             } else {
-                // An Izmir from before signed health checks answers health unsigned: accepted for health only.
-                if (signature.isEmpty() && url.encodedPath == "/v1/health" && resp.code == 200) return resp.code to out
                 if (!IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, resp.code, out), signature)) {
                     throw IOException("The answer was not signed by your Izmir (HTTP ${resp.code}). Check the address.")
                 }

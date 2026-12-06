@@ -173,8 +173,6 @@ public final class IzmirApi: Sendable {
                 throw NetError("The answer did not carry both signatures of your Izmir (HTTP \(code)). Check the address.")
             }
         } else {
-            // An Izmir from before signed health checks answers health unsigned: accepted for health only.
-            if signature.isEmpty, comps.percentEncodedPath == "/v1/health", code == 200 { return (code, out) }
             guard IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, code, out), signature) else {
                 throw NetError("The answer was not signed by your Izmir (HTTP \(code)). Check the address.")
             }

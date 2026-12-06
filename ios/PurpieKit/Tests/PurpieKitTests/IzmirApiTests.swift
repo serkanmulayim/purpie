@@ -12,7 +12,7 @@ final class FakeIzmir: Transport, @unchecked Sendable {
     var seen: [URLRequest] = [] // requests, in order
     var skewSeconds: Int64 = 0 // the fake server's clock minus the real one
     var forgeNext = false // answer the next signed call without a valid signature
-    var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    var oldIzmir = false // answer health unsigned even when it comes signed (someone who is not this Izmir)
     var refusal: String? // answer every signed call with a signed 401 that has this error object
     var queued: [String] = [] // when set: plain answers to health checks, in order (no pairing)
     var routes: ((String) -> (Int, String)?)? // a test's own answers by "METHOD /path" (nil = the ones below)
@@ -374,8 +374,8 @@ struct IzmirApiTests {
         #expect(!IzmirApi(base, http: server).revoked(revoked)) // not paired: nothing to revoke
     }
 
-    /// Before pairing, health and pair carry the passphrase token; a paired app signs health (an older Izmir may answer
-    /// it unsigned), and never sends the token.
+    /// Before pairing, health and pair carry the passphrase token; a paired app signs health, accepts only a signed
+    /// answer to it, and never sends the token.
     @Test func tokenBeforePairingSignedHealthAfter() async throws {
         let server = FakeIzmir()
         let fresh = IzmirApi("https://other.test:8790", http: server, token: "tok")
@@ -387,8 +387,10 @@ struct IzmirApiTests {
         #expect(try await api.health().1 == .ok)
         #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Device") == "d1")
         #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Token") == nil)
+        // A health answer without Izmir's signature is refused like any other answer: anyone on the network could
+        // make it, e.g. to show "online" or a protocol notice of their choice.
         server.oldIzmir = true
-        #expect(try await api.health().1 == .ok) // unsigned health answer from an Izmir before signed health
+        await #expect(throws: NetError.self) { try await api.health() }
     }
 
     /// A wrong code gives the server's message; a bare 401 gets a plain explanation.
