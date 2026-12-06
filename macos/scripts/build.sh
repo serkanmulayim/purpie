@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Purpie for the Mac. The Mac app is the iOS app (../ios) built with Mac Catalyst, so there is no second
 # copy of the code here. Needs Xcode, xcodegen and your Apple team in ios/Config/Local.xcconfig (the Keychain,
-# which holds the device keys, needs a signed app).
+# which holds the device keys, needs a signed app with a provisioning profile: Xcode makes one when it is signed in
+# with that team).
 #
 #   macos/scripts/build.sh              # builds macos/build/Purpie.app
 #   macos/scripts/build.sh --install    # and copies it to /Applications
@@ -14,7 +15,7 @@ cd "$IOS"
 xcodegen generate --quiet
 xcodebuild -project Purpie.xcodeproj -scheme Purpie -configuration Release \
     -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$MAC/build/dd" \
-    -disableAutomaticPackageResolution build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+    -disableAutomaticPackageResolution -allowProvisioningUpdates build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 
 # A fresh copy next to the build files, so the path does not depend on Xcode's folder names.
 rm -rf "$MAC/build/Purpie.app"
