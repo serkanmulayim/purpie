@@ -471,7 +471,22 @@ struct AgentMarkdown: View {
                     .markdownMargin(top: 4, bottom: 8)
             }
             .textSelection(.enabled)
+            .markdownImageProvider(NoRemoteImages())
+            .markdownInlineImageProvider(NoRemoteImages())
     }
+}
+
+/// Shows where an image in a message points instead of loading it. A message can name any address, and loading it
+/// would tell that server when the message was read and from which network address. Files from Hermes come as
+/// attachments, through Izmir.
+struct NoRemoteImages: ImageProvider, InlineImageProvider {
+    /// The image's address as text, in place of the image.
+    func makeImage(url: URL?) -> some View {
+        Text(url.map { "[image: \($0.absoluteString)]" } ?? "[image]").font(.footnote).foregroundStyle(.secondary)
+    }
+
+    /// A picture symbol in place of an image inside a line of text; nothing is loaded.
+    func image(with url: URL, label: String) async throws -> Image { Image(systemName: "photo") }
 }
 
 /// A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
