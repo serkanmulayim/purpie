@@ -39,7 +39,8 @@ Hermes.
   every call and receive the encryption keys.
 - **App lock** (optional, Settings → App lock): fingerprint, face or the device's own screen lock when Purpie
   opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
-  is on, the list of recent apps shows no content, and Android blocks screenshots.
+  is on, the list of recent apps shows no content, Android blocks screenshots, and notifications show only the
+  profile's name and "New message" or "Hermes is waiting for your answer" (no message text, no chat name).
 
 **Status:** early development.
 

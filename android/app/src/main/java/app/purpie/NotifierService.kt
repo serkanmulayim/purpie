@@ -118,13 +118,14 @@ class NotifierService : Service() {
                 failures = 0
                 if (AppState.visible.value) continue // arrived while the app came back: it shows them itself
                 val choices = Prefs(this).notify()
+                val locked = Prefs(this).lock().on // app lock on: notifications show no content
                 for (e in out.events) {
                     if (e.kind == "conversation") {
                         titles[e.data["id"]!!.jsonPrimitive.content] = e.data["title"]?.jsonPrimitive?.content ?: ""
                         continue
                     }
                     if (e.kind != "message") continue
-                    notifyFor(server, profile, profileName, e.data, titles, choices.replies, choices.approvals)
+                    notifyFor(server, profile, profileName, e.data, titles, choices.replies, choices.approvals, locked)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -137,7 +138,7 @@ class NotifierService : Service() {
 
     /** Show a notification for one new message from Hermes, if the user wants that kind. */
     private fun notifyFor(server: SavedServer, profile: String, profileName: String, m: JsonObject,
-                          titles: Map<String, String>, replies: Boolean, approvals: Boolean) {
+                          titles: Map<String, String>, replies: Boolean, approvals: Boolean, locked: Boolean) {
         if (m["sender"]?.jsonPrimitive?.content != "agent") return
         val body = m["body"] as? JsonObject ?: return
         val conversation = m["conversation_id"]!!.jsonPrimitive.content
@@ -152,6 +153,11 @@ class NotifierService : Service() {
         }
         val card = m["type"]?.jsonPrimitive?.content == "card"
         if ((card && !approvals) || (!card && !replies)) return
+        if (locked) {
+            val (title, hidden) = app.purpie.data.LockedNotice.of(profileName, card)
+            Notifications.post(this, server.id, profile, conversation, title, hidden, card)
+            return
+        }
         val chat = titles[conversation]?.takeIf { it.isNotBlank() }
         Notifications.post(this, server.id, profile, conversation,
             if (chat != null) "$profileName · $chat" else profileName, plainText(text).take(400), card)

@@ -10,9 +10,16 @@ public struct NotifyContent: Equatable, Sendable {
 
 /// The notification rules shared by the app and its background check.
 public enum NotifyText {
+    /// Shown in place of a reply's text while the app lock is on.
+    public static let hiddenReply = "New message"
+    /// Shown in place of an approval's or question's text while the app lock is on.
+    public static let hiddenCard = "Hermes is waiting for your answer"
+
     /// The notification for an opened wire message from Hermes, or nil when it does not notify (the user's own
-    /// messages, statistics, pickers, closed cards, or a kind switched off in Settings).
-    public static func content(_ m: JSON, profileName: String, titles: [String: String], prefs: NotifyPrefs) -> NotifyContent? {
+    /// messages, statistics, pickers, closed cards, or a kind switched off in Settings). [locked]: the app lock is
+    /// on, so the notification shows neither the message nor the chat's name (the lock screen would show both).
+    public static func content(_ m: JSON, profileName: String, titles: [String: String], prefs: NotifyPrefs,
+                               locked: Bool = false) -> NotifyContent? {
         guard m["sender"]?.string == "agent", let body = m["body"], let conversation = m["conversation_id"]?.string else { return nil }
         let text: String
         switch m["type"]?.string {
@@ -31,6 +38,10 @@ public enum NotifyText {
         }
         let card = m["type"]?.string == "card"
         if (card && !prefs.approvals) || (!card && !prefs.replies) { return nil }
+        if locked {
+            return NotifyContent(conversationId: conversation, title: profileName, text: card ? hiddenCard : hiddenReply,
+                                 card: card)
+        }
         let chat = titles[conversation].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         return NotifyContent(conversationId: conversation, title: chat.map { "\(profileName) · \($0)" } ?? profileName,
                              text: String(plainText(text).prefix(400)), card: card)

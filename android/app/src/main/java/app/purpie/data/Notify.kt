@@ -1,5 +1,15 @@
 package app.purpie.data
 
+/** What a notification says while the app lock is on: neither the message nor the chat's name (the lock screen
+ * would show both). */
+object LockedNotice {
+    const val REPLY = "New message" // in place of a reply's text
+    const val CARD = "Hermes is waiting for your answer" // in place of an approval's or question's text
+
+    /** (title, text) of the notification for a message of [profileName]; [card]: an approval or question. */
+    fun of(profileName: String, card: Boolean): Pair<String, String> = profileName to if (card) CARD else REPLY
+}
+
 /** Notification choices (Settings → Notifications). */
 data class NotifyPrefs(
     val replies: Boolean = true, // notify when Hermes replies while the app is in the background

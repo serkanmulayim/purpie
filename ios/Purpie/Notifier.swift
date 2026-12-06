@@ -82,7 +82,8 @@ enum Notifier {
                 var titles: [String: String] = [:]
                 for e in out.events where e.kind == "conversation" { titles[e.data["id"]?.string ?? ""] = e.data["title"]?.string ?? "" }
                 for e in out.events where e.kind == "message" {
-                    if let n = NotifyText.content(e.data, profileName: names[profile] ?? profile, titles: titles, prefs: choices) {
+                    if let n = NotifyText.content(e.data, profileName: names[profile] ?? profile, titles: titles, prefs: choices,
+                                                  locked: prefs.lock.on) {
                         post(n, serverId: server.id, profile: profile)
                     }
                 }

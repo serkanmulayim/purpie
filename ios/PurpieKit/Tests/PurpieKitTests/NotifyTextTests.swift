@@ -18,6 +18,18 @@ struct NotifyTextTests {
         #expect(NotifyText.content(msg("agent", "metrics", "{}"), profileName: "Home", titles: [:], prefs: NotifyPrefs()) == nil)
     }
 
+    /// With the app lock on, a notification shows neither the message nor the chat's name.
+    @Test func lockedShowsNoContent() {
+        let reply = NotifyText.content(msg("agent", "text", #"{"text":"The door code is 4711"}"#), profileName: "Home",
+                                       titles: ["c1": "Door codes"], prefs: NotifyPrefs(), locked: true)
+        #expect(reply == NotifyContent(conversationId: "c1", title: "Home", text: "New message", card: false))
+        let approval = NotifyText.content(msg("agent", "card", #"{"kind":"approval","state":"open","text":"Run rm -rf /srv?"}"#),
+                                          profileName: "Home", titles: ["c1": "Door codes"], prefs: NotifyPrefs(), locked: true)
+        #expect(approval == NotifyContent(conversationId: "c1", title: "Home", text: "Hermes is waiting for your answer", card: true))
+        #expect(NotifyText.content(msg("agent", "file", #"{"name":"passwords.txt"}"#), profileName: "Home", titles: [:],
+                                   prefs: NotifyPrefs(), locked: true)?.text == "New message")
+    }
+
     /// Open approvals notify as cards; pickers and closed cards do not; each kind follows its switch.
     @Test func cardsAndSwitches() {
         let approval = msg("agent", "card", #"{"kind":"approval","state":"open","text":"Run rm?"}"#)
