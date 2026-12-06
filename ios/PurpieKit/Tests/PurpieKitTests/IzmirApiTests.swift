@@ -316,7 +316,7 @@ struct IzmirApiTests {
         #expect(paired.keyring.current == "k3")
     }
 
-    /// After a rotation Izmir locks stored items again with the new KEK and stops handing out the old one: the
+    /// After a re-lock (`hermes izmir relock`) the stored items are under the new KEK and the old one is no longer handed out: the
     /// device opens what is delivered now with the new KEK and still opens its own cache with the old one it kept.
     @Test func oldKekRetiredOnTheServerStaysForTheCache() async throws {
         let server = FakeIzmir()
@@ -326,7 +326,7 @@ struct IzmirApiTests {
         let cached = try await api.syncRaw(profile: "default", cursor: 0, wait: 0)["events"]!.array! // sealed with k1
         #expect(cached.allSatisfy { ($0["data"]?["enc"] ?? $0["data"]?["title"])?.s("kek") == "k1" })
 
-        server.keks = [("k2", IzmirCrypto.newKey())] // rotation: stored items locked again with k2, k1 deleted
+        server.keks = [("k2", IzmirCrypto.newKey())] // rotation and re-lock: stored items under k2, k1 no longer handed out
         let out = try await api.sync(profile: "default", cursor: 0, wait: 0)
         #expect(server.seen.last?.url?.path == "/v1/keys")
         #expect(paired.keyring.current == "k2")

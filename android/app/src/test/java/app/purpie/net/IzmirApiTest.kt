@@ -380,7 +380,7 @@ class IzmirApiTest {
     }
 
     /**
-     * After a rotation Izmir locks stored items again with the new KEK and stops handing out the old one: the
+     * After a re-lock (`hermes izmir relock`) the stored items are under the new KEK and the old one is no longer handed out: the
      * phone opens what is delivered now with the new KEK and still opens its own cache with the old one it kept.
      */
     @Test
@@ -392,7 +392,7 @@ class IzmirApiTest {
         val cached = api.syncRaw("default", 0, 0)["events"]!!.jsonArray.map { it.jsonObject } // sealed with k1
         assertTrue(cached.toString().contains("\"kek\":\"k1\""))
 
-        keks.clear() // rotation: every stored item is locked again with k2 and k1 is deleted on the server
+        keks.clear() // rotation and re-lock: every stored item is under k2 and k1 is no longer handed out
         keks["k2"] = IzmirCrypto.newKey()
         val out = api.sync("default", 0, 0)
         assertEquals("/v1/keys", seen.last().url.encodedPath)
