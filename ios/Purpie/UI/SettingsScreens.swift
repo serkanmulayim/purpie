@@ -280,7 +280,7 @@ struct SettingsScreen: View {
             Link("All releases", destination: releasesURL).padding(.horizontal, 16).padding(.vertical, 4)
             Note(text: "Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
             Note(text: "Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
-                 "This device's keys stay in the Secure Enclave: they sign every request and receive the encryption keys.")
+                 SealingKey.settingsLine)
             Note(text: "Without background checks, Purpie syncs only while it is open.")
         }
         .task { kept = await model.keptFilesSize() }

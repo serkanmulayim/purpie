@@ -54,6 +54,7 @@ enum Notifier {
     /// notify about new replies and open approvals. Runs while the app is not on screen.
     static func backgroundCheck() async {
         let prefs = Prefs()
+        prefs.moveSecrets() // as at an ordinary start, in case this run is the first after an update
         let choices = prefs.notify
         defer { schedule(choices.background) }
         guard choices.background, choices.replies || choices.approvals else { return }

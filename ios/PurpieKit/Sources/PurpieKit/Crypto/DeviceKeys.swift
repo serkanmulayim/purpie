@@ -292,6 +292,13 @@ public enum Keychain {
         return out as? Data
     }
 
+    /// True only when there is no item under [account] (false also when it exists but cannot be read now).
+    public static func missing(_ account: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound
+    }
+
     /// Remove every Purpie item (a fresh start in UI tests).
     public static func deleteAll() {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)

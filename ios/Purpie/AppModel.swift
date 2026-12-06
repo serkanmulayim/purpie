@@ -153,6 +153,7 @@ final class AppModel {
 
     /// Read servers, settings and cached chats; start syncing when visible.
     private func start() async {
+        prefs.moveSecrets() // once after an update: the saved keys go under the Enclave-wrapped sealing key
         saved = prefs.servers
         outbox = prefs.outbox
         for s in saved { if let api = makeApi(s, url: s.url) { apis[s.id] = api } }
