@@ -198,6 +198,8 @@ extension JSON: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Express
 private struct Parser {
     let bytes: [UInt8] // the text
     var i = 0 // read position
+    var depth = 0 // objects and arrays open at the read position
+    static let maxDepth = 200 // deeper text is refused: each level is one call, and too many end the app
 
     /// Skip spaces, tabs and line breaks.
     mutating func skipSpace() {
@@ -208,8 +210,11 @@ private struct Parser {
     mutating func value() throws -> JSON {
         guard i < bytes.count else { throw JSONError.syntax(i) }
         switch bytes[i] {
-        case UInt8(ascii: "{"): return try object()
-        case UInt8(ascii: "["): return try array()
+        case UInt8(ascii: "{"), UInt8(ascii: "["):
+            guard depth < Self.maxDepth else { throw JSONError.syntax(i) }
+            depth += 1
+            defer { depth -= 1 }
+            return bytes[i] == UInt8(ascii: "{") ? try object() : try array()
         case UInt8(ascii: "\""): return .string(try string())
         case UInt8(ascii: "t"): try word("true"); return .bool(true)
         case UInt8(ascii: "f"): try word("false"); return .bool(false)
@@ -289,9 +294,16 @@ private struct Parser {
                 // A high surrogate followed by \uDC00-\uDFFF forms one character.
                 if (0xD800...0xDBFF).contains(code), i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"),
                    bytes[i + 1] == UInt8(ascii: "u") {
+                    let mark = i
                     i += 2
                     let low = try hex4()
-                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                    if (0xDC00...0xDFFF).contains(low) {
+                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                    } else {
+                        // Not a low surrogate: the high one stands alone (U+FFFD below) and the second escape is
+                        // read again by itself. Subtracting here would be below zero, which ends the app.
+                        i = mark
+                    }
                 }
                 raw.append(contentsOf: Array(String(UnicodeScalar(code).map(Character.init) ?? "\u{FFFD}").utf8))
             default: raw.append(e) // \" \\ \/

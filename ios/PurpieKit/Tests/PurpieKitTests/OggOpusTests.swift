@@ -23,6 +23,16 @@ struct OggOpusTests {
         #expect(OggOpus.read(Data("not ogg".utf8)) == nil)
     }
 
+    /// A file whose packets are empty or are not Opus is not played, and decoding it does not end the app.
+    @Test func brokenFilesDoNotCrash() {
+        let empty = OggOpus.write(packets: [Data(), Data(), Data()], serial: 7)
+        #expect(OggOpus.read(empty)?.packets.count == 3)
+        #expect(OggOpus.decode(empty) == nil) // nothing to decode
+        let mixed = OggOpus.write(packets: [Data(), Data([0xFF, 0xFF, 0xFF]), Data()], serial: 7)
+        _ = OggOpus.decode(mixed) // whatever the codec makes of it, the app goes on
+        #expect(OggOpus.decode(Data("OggS".utf8) + Data(count: 40)) == nil)
+    }
+
     /// One second of a tone encodes to Opus and decodes back to about one second of sound.
     @Test func encodeAndDecode() throws {
         let pcm = try #require(AVAudioPCMBuffer(pcmFormat: OggOpus.pcmFormat, frameCapacity: 48_000))

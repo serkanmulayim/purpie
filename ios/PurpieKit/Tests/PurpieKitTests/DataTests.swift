@@ -189,6 +189,19 @@ struct SmallTests {
         #expect(j["b"]?.int == 1)
         #expect(j["a"]?.array?[3].string == "x\"y\nç😀")
     }
+
+    /// Text made to break the parser is refused or read, and never ends the app: a high surrogate followed by an
+    /// escape that is not a low one, a surrogate alone, and nesting thousands of levels deep.
+    @Test func jsonSurvivesHostileText() throws {
+        #expect(try JSON.parse(#"["\uD83D\u0041"]"#).array?[0].string == "\u{FFFD}A")
+        #expect(try JSON.parse(#"["\uD83D\uD83D"]"#).array?[0].string == "\u{FFFD}\u{FFFD}")
+        #expect(try JSON.parse(#"["\uDC00x"]"#).array?[0].string == "\u{FFFD}x")
+        #expect(try JSON.parse(#"["\uD83D\uDE00"]"#).array?[0].string == "😀")
+        #expect(throws: (any Error).self) { try JSON.parse(String(repeating: "[", count: 100_000)) }
+        #expect(throws: (any Error).self) { try JSON.parse(String(repeating: #"{"a":"#, count: 5_000)) }
+        let deep = String(repeating: "[", count: 150) + String(repeating: "]", count: 150)
+        #expect(try JSON.parse(deep).array != nil) // ordinary nesting still parses
+    }
 }
 
 /// The chat cache keeps wire forms, cursors, read markers, and only the newest messages per chat.

@@ -119,7 +119,8 @@ public enum OggOpus {
 
     /// Decode an Ogg Opus file to mono 48 kHz PCM (pre-skip removed); nil when it cannot be read.
     public static func decode(_ data: Data) -> AVAudioPCMBuffer? {
-        guard let (packets, skip) = read(data), !packets.isEmpty,
+        // Empty packets are left out: an empty packet has no bytes to hand to the codec (its address is nil).
+        guard let (all, skip) = read(data), case let packets = all.filter({ !$0.isEmpty }), !packets.isEmpty,
               let converter = AVAudioConverter(from: opusFormat, to: pcmFormat) else { return nil }
         let total = AVAudioFrameCount(packets.count) * frameSamples
         guard let out = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: total) else { return nil }
@@ -136,9 +137,15 @@ public enum OggOpus {
                 let packet = packets[index]
                 index += 1
                 let buf = AVAudioCompressedBuffer(format: opusFormat, packetCapacity: 1, maximumPacketSize: maxSize)
-                packet.withUnsafeBytes { buf.data.copyMemory(from: $0.baseAddress!, byteCount: packet.count) }
-                buf.packetDescriptions![0] = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0,
-                                                                          mDataByteSize: UInt32(packet.count))
+                guard let descriptions = buf.packetDescriptions else {
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                packet.withUnsafeBytes { bytes in
+                    if let base = bytes.baseAddress { buf.data.copyMemory(from: base, byteCount: packet.count) }
+                }
+                descriptions[0] = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0,
+                                                               mDataByteSize: UInt32(packet.count))
                 buf.packetCount = 1
                 buf.byteLength = UInt32(packet.count)
                 inputStatus.pointee = .haveData
