@@ -1,3 +1,4 @@
+import GameController
 import MarkdownUI
 import PhotosUI
 import PurpieKit
@@ -215,6 +216,12 @@ struct ChatScreen: View {
         .padding(.horizontal, 8).padding(.vertical, 6)
     }
 
+    /// Whether a Shift key of a hardware keyboard is held down right now.
+    private static var shiftIsDown: Bool {
+        guard let keys = GCKeyboard.coalesced?.keyboardInput else { return false }
+        return keys.button(forKeyCode: .leftShift)?.isPressed == true || keys.button(forKeyCode: .rightShift)?.isPressed == true
+    }
+
     /// The middle of the message bar: the message box with its emoji button, or the recording line.
     private func middle(recording: Bool) -> some View {
         Group {
@@ -246,11 +253,14 @@ struct ChatScreen: View {
                         .lineLimit(1...7).focused($focused).foregroundStyle(c.text)
                         .padding(.vertical, 13).padding(.trailing, 14)
                         .accessibilityIdentifier("message")
-                        // The Mac app, like desktop chat apps: Return sends, Shift+Return starts a new line.
-                        .onKeyPress(.return, phases: .down) { press in
-                            guard Platform.isMac, !press.modifiers.contains(.shift) else { return .ignored }
-                            if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attached != nil { send() }
-                            return .handled
+                        // The Mac app, like desktop chat apps: Return sends, Shift+Return starts a new line. The text
+                        // box takes the Return key itself (a key handler never sees it), so the new line it adds is
+                        // what is watched for, and the keyboard is asked whether Shift is down.
+                        .onChange(of: input) { old, new in
+                            guard Platform.isMac, new.count == old.count + 1, new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1,
+                                  !Self.shiftIsDown else { return }
+                            input = old
+                            if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attached != nil { send() }
                         }
                         .onChange(of: focused) { if focused { emojiOpen = false } }
                 }
