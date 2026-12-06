@@ -80,6 +80,14 @@ from outside an app store until that protection is turned off. The phone reaches
 The unit tests run on GitHub for every push (the badge in the README); the end-to-end tests run on this computer only
 (there is no GitHub workflow for them).
 
+Every library and build tool that Gradle downloads is checked against a SHA-256 value in
+`android/gradle/verification-metadata.xml`, and Gradle itself against `distributionSha256Sum` in
+`android/gradle/wrapper/gradle-wrapper.properties`; a file that differs stops the build. After changing a
+dependency: `cd android && ./gradlew --write-verification-metadata sha256 testDebugUnitTest assembleDebug
+assembleRelease assembleDebugAndroidTest`. Written on a Mac, the file lacks the Linux build of `aapt2` that
+GitHub's machines use: copy the `-osx.jar` entry as `-linux.jar` with the SHA-256 of that file from Google's Maven
+repository.
+
 `e2e.sh` works like the [iOS one](#6-iphone-and-ipad): it starts Izmir's echo gateway on port 8797, makes the pairing
 codes and runs the UI tests (`android/app/src/androidTest`) on the running emulator (`ONLY=<test>` runs one test;
 `TIMEOUT_SCALE=3 RETRIES=1` for slow machines). The tests are the same flows as the iOS table in section 6. Each test
