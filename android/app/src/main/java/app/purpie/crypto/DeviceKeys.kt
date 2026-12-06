@@ -75,6 +75,7 @@ class KeystoreDeviceKeys private constructor(
     companion object {
         private const val STORE = "AndroidKeyStore" // the Keystore provider
         private const val ML_DSA = "ML-DSA-87" // Keystore algorithm name, from Android 17 (API 37)
+        private const val STRONGBOX_SIGN_MS = 250L // slowest signature accepted from a StrongBox key
 
         /**
          * New keys under [alias]. With [postQuantum] (Android 17 or newer) also an ML-DSA-87 key in the Keystore
@@ -107,13 +108,40 @@ class KeystoreDeviceKeys private constructor(
                 dsa, kemSeed, dsaSeed)
         }
 
-        /** One ML-DSA-87 signing key pair in the Keystore (Android 17 or newer). */
-        private fun generateDsa(name: String): KeyPair =
+        /**
+         * One ML-DSA-87 signing key pair in the Keystore (Android 17 or newer): in the StrongBox chip when the phone
+         * has one that makes this key and signs quickly with it, otherwise where the Keystore puts it.
+         */
+        private fun generateDsa(name: String): KeyPair {
+            // StrongBox first: a separate chip is harder to break than the processor's trusted environment. Kept
+            // only when it signs quickly, because this key signs every request.
+            runCatching { dsaPair(name, strongBox = true) }.getOrNull()?.let { pair ->
+                if (signsQuickly(pair)) return pair
+                runCatching { KeyStore.getInstance(STORE).apply { load(null) }.deleteEntry(name) }
+            }
+            return dsaPair(name, strongBox = false)
+        }
+
+        /** One ML-DSA-87 key pair in the Keystore, in the StrongBox chip when [strongBox] (throws when it cannot). */
+        private fun dsaPair(name: String, strongBox: Boolean): KeyPair =
             KeyPairGenerator.getInstance(ML_DSA, STORE).apply {
-                initialize(KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN).build())
+                initialize(KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN)
+                    .setIsStrongBoxBacked(strongBox).build())
             }.generateKeyPair()
 
-        /** One P-256 key pair in the Keystore for [purpose]. */
+        /** True when [pair] signs within [STRONGBOX_SIGN_MS]; false also when signing fails. */
+        private fun signsQuickly(pair: KeyPair): Boolean = runCatching {
+            fun sign() = Signature.getInstance(ML_DSA).apply { initSign(pair.private); update(ByteArray(32)) }.sign()
+            sign() // the first use of a key can be slower than the later ones
+            val start = System.nanoTime()
+            sign()
+            (System.nanoTime() - start) / 1_000_000 <= STRONGBOX_SIGN_MS
+        }.getOrDefault(false)
+
+        /**
+         * One P-256 key pair in the Keystore for [purpose]. Not asked into StrongBox: P-256 counts as broken in
+         * this app's threat model (the post-quantum keys protect a pairing), and these keys work on every request.
+         */
         private fun generate(name: String, purpose: Int): KeyPair =
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).apply {
                 initialize(KeyGenParameterSpec.Builder(name, purpose)

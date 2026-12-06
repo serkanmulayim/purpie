@@ -36,8 +36,9 @@ Hermes.
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
 - **Files kept encrypted** too: tap a file to open it; long-press for **Save to…** (any folder, Google Drive) or
   **Share…**. Kept 1 week, 1 month or forever (Settings).
-- **Device keys held in the device's hardware** (Android Keystore; Secure Enclave on iPhone and iPad): they sign
-  every call and receive the encryption keys.
+- **Device keys held by the device's key store** (Android Keystore; Secure Enclave on iPhone and iPad): they sign
+  every call and receive the encryption keys. Android has no ML-KEM in its key store, so that key is a software key
+  saved encrypted by a Keystore key; Settings, under the Hermes, says where each key is.
 - **App lock** (optional, Settings → App lock): fingerprint, face or the device's own screen lock when Purpie
   opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
   is on, the list of recent apps shows no content, Android blocks screenshots, and notifications show only the

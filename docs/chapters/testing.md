@@ -198,7 +198,7 @@ What to try on each:
 
 Where the keys are: an emulator and the Simulator have no key hardware, so hardware-held keys are checked on a
 real phone. On Android 17 the ML-DSA key is in the Keystore only when the phone's key hardware supports ML-DSA;
-otherwise Settings says that the key is kept encrypted by the key store. An emulator below Android 17:
+Settings, under the Hermes, says where each key is (StrongBox chip, trusted environment or software). An emulator below Android 17:
 `sdkmanager "system-images;android-36;google_apis;arm64-v8a"`, then an AVD from it.
 
 Refusals are covered by the automated tests (Izmir's suite and both apps' unit tests): a request of a

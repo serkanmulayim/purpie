@@ -84,17 +84,15 @@ class PqNoticeTest {
         assertTrue(PqNotice.REQUIRED.contains("Android 17 or newer"))
         val lines = listOf(
             classic.copy(postQuantum = true).postQuantumLine(new),
-            classic.copy(postQuantum = true, pqSoftwareDsa = true).postQuantumLine(new),
             classic.postQuantumLine(old), classic.postQuantumLine(new), classic.copy(pqOffered = false).postQuantumLine(new))
         for (line in lines) {
             assertEquals(line, 1, Regex("post-quantum").findAll(line.lowercase()).count())
             assertTrue(line, line.contains("post-quantum cryptography (PQC)"))
         }
         assertTrue(lines[0].startsWith("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256."))
-        assertTrue(lines[1].contains("key store cannot hold an ML-DSA key"))
-        assertTrue(lines[2].endsWith("This phone does not support PQC (it needs Android 17 or newer)."))
-        assertTrue(lines[3].endsWith("This phone and this Hermes support PQC: tap Pair again to use it."))
-        assertTrue(lines[4].contains("This Hermes does not support PQC"))
+        assertTrue(lines[1].endsWith("This phone does not support PQC (it needs Android 17 or newer)."))
+        assertTrue(lines[2].endsWith("This phone and this Hermes support PQC: tap Pair again to use it."))
+        assertTrue(lines[3].contains("This Hermes does not support PQC"))
         for (line in lines.drop(2)) assertTrue(line.startsWith("This pairing does not use post-quantum cryptography (PQC); it uses P-256."))
     }
 }

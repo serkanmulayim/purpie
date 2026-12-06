@@ -45,6 +45,7 @@ import app.purpie.net.ApiException
 import app.purpie.net.Command
 import app.purpie.net.IzmirApi
 import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.KeyPlaces
 import app.purpie.crypto.KeystoreDeviceKeys
 import app.purpie.crypto.Keyring
 import app.purpie.net.ProfileOut
@@ -118,16 +119,12 @@ data class ServerUi(
     val profiles: List<ProfileUi> = emptyList(), // profiles that run Izmir
     val postQuantum: Boolean = false, // this pairing is post-quantum
     val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
-    val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
     val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
     val ntfy: Boolean = false, // this Hermes has notifications through ntfy on (experimental)
 ) {
     /** The Settings line about post-quantum cryptography (PQC) in this pairing; [sdk]: this phone's API level. */
     fun postQuantumLine(sdk: Int): String = when {
-        postQuantum -> "This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256." +
-            (if (pqSoftwareDsa)
-                " This phone's key store cannot hold an ML-DSA key, so that key is kept encrypted by the key store instead."
-            else "")
+        postQuantum -> "This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256."
         sdk < IzmirCrypto.PQ_MIN_SDK -> "$NO_PQC This phone does not support PQC (it needs Android 17 or newer)."
         pqOffered -> "$NO_PQC This phone and this Hermes support PQC: tap Pair again to use it."
         else -> "$NO_PQC This Hermes does not support PQC (`hermes izmir status` on the Hermes machine says why)."
@@ -304,9 +301,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Secrets.open(server.sealedKeys)?.let { Keyring.fromJson(it) { alias, kem, dsa -> KeystoreDeviceKeys.load(alias, kem, dsa) } }?.device?.delete()
     }
 
+    /** Where this phone holds the keys of one pairing, read from the Keystore; null when they are unreadable. */
+    fun keyPlaces(serverId: String): KeyPlaces? {
+        val server = saved.firstOrNull { it.id == serverId } ?: return null
+        val ring = Secrets.open(server.sealedKeys)
+            ?.let { Keyring.fromJson(it) { alias, kem, dsa -> KeystoreDeviceKeys.load(alias, kem, dsa) } } ?: return null
+        return KeyPlaces.read(ring.device.alias, Secrets.ALIAS, server.postQuantum)
+    }
+
     /** Stored server → UI row. */
-    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqSoftwareDsa = pqSoftwareDsa,
-        pqNoticeClosed = pqNoticeClosed)
+    private fun SavedServer.toUi() = ServerUi(id, name, url, postQuantum = postQuantum, pqNoticeClosed = pqNoticeClosed)
 
     /** Update one server's UI row. */
     private fun updateServer(id: String, change: (ServerUi) -> ServerUi) =

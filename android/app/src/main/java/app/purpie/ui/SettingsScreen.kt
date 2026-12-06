@@ -302,7 +302,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
         }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("All releases") }
         Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
         Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate. " +
-            "This phone's keys stay in the Android Keystore hardware: they sign every request and receive the encryption keys.")
+            "This phone's keys sign every request and receive the encryption keys; a Hermes's settings say where they are kept.")
         Note("Without background notifications, Purpie syncs only while it is open (no background battery use).")
     }
 }
@@ -328,6 +328,8 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
         Section("This phone")
         Note(if (server.online) "Online." else (server.problem ?: "Connecting…"))
         Note(server.postQuantumLine(app.purpie.TestHooks.sdkInt()))
+        // Read from the Keystore when the screen opens: where the keys are differs from phone to phone.
+        remember(serverId) { vm.keyPlaces(serverId) }?.let { Note(it.line()) }
         Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none running Izmir" } +
             ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
         Note("To lock this phone out from the Hermes side: hermes izmir devices, then hermes izmir revoke <id>.")
