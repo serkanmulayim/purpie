@@ -153,7 +153,7 @@ class KeyringTest {
         assertTrue(!before.agreePublic.contentEquals(after.agreePublic) && !before.signPublic.contentEquals(after.signPublic))
         new.take(delivery(after, mapOf("k1" to k1), "k1", deviceId = "d2"))
         assertArrayEquals(old.kek("k1"), new.kek("k1")) // the same chats open
-        // After a rotation on the Hermes machine (`hermes izmir revoke`): the new key reaches the new device only.
+        // After the old device is revoked and the keys are rotated on the Hermes machine (`hermes izmir rotate-keys`): the new key reaches the new device only.
         val rotated = delivery(after, mapOf("k1" to k1, "k2" to k2), "k2", deviceId = "d2")
         assertThrows(CryptoException::class.java) { old.take(rotated) }
         new.take(rotated)

@@ -140,7 +140,7 @@ struct KeyringTests {
             #expect(before.agreePublic != after.agreePublic && before.signPublic != after.signPublic)
             try new.take(try delivery(after, [("k1", k1)], current: "k1", deviceId: "d2"))
             #expect(old.kek("k1") == new.kek("k1")) // the same chats open
-            // After a rotation on the Hermes machine (`hermes izmir revoke`): the new key reaches the new device only.
+            // After the old device is revoked and the keys are rotated on the Hermes machine (`hermes izmir rotate-keys`): the new key reaches the new device only.
             let rotated = try delivery(after, [("k1", k1), ("k2", k2)], current: "k2", deviceId: "d2")
             #expect(throws: CryptoError.self) { try old.take(rotated) }
             try new.take(rotated)
