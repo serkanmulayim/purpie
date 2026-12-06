@@ -96,7 +96,8 @@ Put your Apple team id (Xcode → Settings → Accounts) in `ios/Config/Local.xc
 ## Mac
 
 The Mac app is the iOS app built for the Mac (Mac Catalyst), so its code is in [`ios/`](ios); [`macos/`](macos) holds
-the build script. It pairs with the pasted pairing text (no QR scanning) and has no camera button. It needs the same
+the build script. It pairs with the pasted pairing text (no QR scanning) and has no camera button. Return sends a message
+(Shift+Return starts a new line); one click on the mic starts a voice message, 🗑 deletes it and ↑ sends it. It needs the same
 Apple team id in `ios/Config/Local.xcconfig` as above:
 
 ```

@@ -246,6 +246,12 @@ struct ChatScreen: View {
                         .lineLimit(1...7).focused($focused).foregroundStyle(c.text)
                         .padding(.vertical, 13).padding(.trailing, 14)
                         .accessibilityIdentifier("message")
+                        // The Mac app, like desktop chat apps: Return sends, Shift+Return starts a new line.
+                        .onKeyPress(.return, phases: .down) { press in
+                            guard Platform.isMac, !press.modifiers.contains(.shift) else { return .ignored }
+                            if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attached != nil { send() }
+                            return .handled
+                        }
                         .onChange(of: focused) { if focused { emojiOpen = false } }
                 }
             }
@@ -281,7 +287,7 @@ struct ChatScreen: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { g in micMoved(g, voice: voice) }
                     .onEnded { _ in micReleased() })
-                .accessibilityLabel(voice ? "Hold to record a voice message" : "Voice messages are off")
+                .accessibilityLabel(voice ? (Platform.isMac ? "Record a voice message" : "Hold to record a voice message") : "Voice messages are off")
                 .accessibilityIdentifier("mic")
         }
     }
@@ -303,7 +309,14 @@ struct ChatScreen: View {
     private func micMoved(_ g: DragGesture.Value, voice: Bool) {
         switch gesture {
         case .idle:
-            gesture = startRecording(voice: voice) ? .holding : .finished
+            if Platform.isMac {
+                // The Mac app: one click starts a recording that goes on by itself (🗑 deletes, ↑ sends), as a
+                // pointer is not held down like a finger.
+                if startRecording(voice: voice) { recordingLocked = true }
+                gesture = .finished
+            } else {
+                gesture = startRecording(voice: voice) ? .holding : .finished
+            }
         case .holding:
             slide = g.translation.width
             if g.translation.width < -110 {
@@ -334,7 +347,8 @@ struct ChatScreen: View {
         }
         guard VoiceRecorder.permitted else {
             VoiceRecorder.requestPermission { granted in
-                model.showToast(granted ? "Hold the mic button to record." : "Voice messages need the microphone permission.")
+                model.showToast(granted ? (Platform.isMac ? "Click the mic button to record." : "Hold the mic button to record.")
+                                 : "Voice messages need the microphone permission.")
             }
             return false
         }
@@ -361,7 +375,7 @@ struct ChatScreen: View {
         recordingLocked = false
         Task {
             if let bytes = await recorder.finish() { model.sendVoice(serverId, profile, conversationId, bytes) }
-            else { model.showToast("Hold to record, release to send.") }
+            else { model.showToast(Platform.isMac ? "The recording was too short." : "Hold to record, release to send.") }
         }
     }
 
