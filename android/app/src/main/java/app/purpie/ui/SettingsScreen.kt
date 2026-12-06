@@ -339,8 +339,8 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
     if (confirmForget) {
         AlertDialog(onDismissRequest = { confirmForget = false },
             title = { Text("Forget ${server.name}?") },
-            text = { Text("Removes it and all its profiles from this phone, with unsent messages. Chats stay on the " +
-                "Hermes machine.") },
+            text = { Text("Removes it and all its profiles from this phone, with unsent messages, and revokes this " +
+                "phone on Hermes when it can be reached. Chats stay on the Hermes machine.") },
             confirmButton = { TextButton(onClick = { confirmForget = false; vm.forgetServer(serverId) }) { Text("Forget") } },
             dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
     }

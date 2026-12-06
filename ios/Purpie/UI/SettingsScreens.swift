@@ -326,7 +326,7 @@ struct ServerSettingsScreen: View {
                 Button("Forget", role: .destructive) { model.forgetServer(serverId) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Removes it and all its profiles from this device, with unsent messages. Chats stay on the Hermes machine.")
+                Text("Removes it and all its profiles from this device, with unsent messages, and revokes this device on Hermes when it can be reached. Chats stay on the Hermes machine.")
             }
         }
     }

@@ -11,6 +11,7 @@ import app.purpie.data.FileRef
 import app.purpie.data.apiFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.purpie.data.ChatItem
@@ -185,6 +186,9 @@ data class UiState(
         return chats[key]?.unreadTotal(seen[key].orEmpty()) ?: 0
     }
 }
+
+/** Milliseconds given to revoking this phone's entry on Izmir before its keys are deleted (the Hermes may be unreachable). */
+private const val OLD_ENTRY_WAIT_MS = 8_000L
 
 /** Notices older than this (seconds) are not shown: they would arrive after the fact. */
 const val NOTICE_FRESH_S = 600.0
@@ -736,7 +740,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             stopServer(old.id)
             // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry paired
             // with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes izmir revoke`.
-            apis[old.id]?.let { api -> withContext(Dispatchers.IO) { runCatching { api.revokeSelf() } } }
+            apis[old.id]?.let { revokeEntry(it) }
             deleteDeviceKeys(old)
             dropServerData(old.id) // a new pairing starts from Hermes again
         }
@@ -775,11 +779,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s -> s.copy(servers = s.servers.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }) }
     }
 
-    /** Forget a server on this phone (this device stays paired until `hermes izmir revoke`). */
+    /** Ask Izmir to revoke this phone's entry and wait at most [OLD_ENTRY_WAIT_MS] for it (best effort). */
+    private suspend fun revokeEntry(api: IzmirApi) {
+        // Its own job: the HTTP call blocks and cannot be cancelled, so only the waiting is limited.
+        val job = viewModelScope.launch(Dispatchers.IO) { runCatching { api.revokeSelf() } }
+        withTimeoutOrNull(OLD_ENTRY_WAIT_MS) { job.join() }
+    }
+
+    /** Forget a server on this phone; its entry on Izmir is revoked too when the Hermes can be reached. */
     fun forgetServer(serverId: String) = task {
         stopServer(serverId)
-        // Best effort: Izmir forgets this phone's ntfy topic before the phone forgets its keys.
-        apis[serverId]?.takeIf { it.notifications }?.let { api -> withContext(Dispatchers.IO) { runCatching { api.notificationsOff() } } }
+        // Best effort, while the keys still sign: Izmir revokes this phone's entry (its ntfy topic goes with it), so
+        // nothing usable stays behind. Limited in time: the Hermes may be unreachable, and forgetting must not wait.
+        apis[serverId]?.let { revokeEntry(it) }
         saved.firstOrNull { it.id == serverId }?.let(::deleteDeviceKeys)
         dropServerData(serverId)
         apis.remove(serverId)

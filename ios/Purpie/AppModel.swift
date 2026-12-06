@@ -773,12 +773,13 @@ final class AppModel {
         }
     }
 
-    /// Forget a server on this device (this device stays paired until `hermes izmir revoke`).
+    /// Forget a server on this device; its entry on Izmir is revoked too when the Hermes can be reached.
     func forgetServer(_ serverId: String) {
         task {
             self.stopServer(serverId)
-            // Best effort: Izmir forgets this device's ntfy topic before the device forgets its keys.
-            if self.servers.first(where: { $0.id == serverId })?.ntfy == true { try? await self.apis[serverId]?.notificationsOff() }
+            // Best effort, while the keys still sign: Izmir revokes this device's entry (its ntfy topic goes with it),
+            // so nothing usable stays behind. Limited in time: the Hermes may be unreachable.
+            if let api = self.apis[serverId] { await Self.within(Self.oldEntryWait) { try? await api.revokeSelf() } }
             if let s = self.saved.first(where: { $0.id == serverId }) { self.deleteDeviceKeys(s) }
             await self.dropServerData(serverId)
             self.apis[serverId] = nil
