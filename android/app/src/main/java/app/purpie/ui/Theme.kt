@@ -111,7 +111,19 @@ fun AgentText(content: @Composable () -> Unit) {
     val c = LocalChatColors.current
     val scheme = MaterialTheme.colorScheme.copy(onSurface = c.onAgent, onBackground = c.onAgent,
         onSurfaceVariant = c.onAgent.copy(alpha = 0.8f), surfaceVariant = c.agentCode, surface = c.agent)
-    MaterialTheme(colorScheme = scheme, typography = AgentTypography, content = content)
+    // Links in Hermes's text open only when they are web or mail links (see Links).
+    val system = androidx.compose.ui.platform.LocalUriHandler.current
+    val links = androidx.compose.runtime.remember(system) {
+        object : androidx.compose.ui.platform.UriHandler {
+            /** Open a link from a message, if its scheme is allowed. */
+            override fun openUri(uri: String) {
+                if (app.purpie.data.Links.allowed(uri)) system.openUri(uri)
+            }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides links) {
+        MaterialTheme(colorScheme = scheme, typography = AgentTypography, content = content)
+    }
 }
 
 /** Top-bar colors of the current palette: the deep palette color with white text and icons. */

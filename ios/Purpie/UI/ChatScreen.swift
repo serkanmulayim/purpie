@@ -473,6 +473,8 @@ struct AgentMarkdown: View {
             .textSelection(.enabled)
             .markdownImageProvider(NoRemoteImages())
             .markdownInlineImageProvider(NoRemoteImages())
+            // Links open only when they are web or mail links (see Links).
+            .environment(\.openURL, OpenURLAction { Links.allowed($0) ? .systemAction : .discarded })
     }
 }
 
