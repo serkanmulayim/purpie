@@ -17,8 +17,7 @@ Hermes.
   ([Izmir setup](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/setup.md#post-quantum)). Older
   systems can only use elliptic-curve cryptography (ECC, P-256). Izmir refuses such phones unless its setup
   allows them (`hermes izmir setup --ecc-only-phones`); Settings shows which one a pairing uses. When a phone
-  becomes capable, the app suggests pairing again and revokes its old entry on Izmir itself. **Support for
-  ECC-only pairing will be removed soon:** the app will then need Android 17 or newer, or iOS 26 or newer.
+  becomes capable, the app suggests pairing again and revokes its old entry on Izmir itself.
 - **Several Hermes deployments** and their **profiles**, each with its own chats.
 - **Chats:** Markdown, slash commands, files both ways, approval and question cards, delivery status, offline
   sending, per-reply statistics.
