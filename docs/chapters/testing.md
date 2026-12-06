@@ -117,6 +117,11 @@ its `tests/vectors.json` over that file and over the iOS copy
 
 Generate the Xcode project once (and after changing `ios/project.yml`): `cd ios && xcodegen`.
 
+The packages the app uses are fixed to commits in `ios/Package.resolved`; `xcodegen` copies that file into the
+generated project, and the GitHub check refuses any other commit. After changing a package version in
+`ios/project.yml`: let Xcode resolve the packages, then copy
+`ios/Purpie.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` over `ios/Package.resolved`.
+
 | Where | Do | Address, Port in Purpie |
 |---|---|---|
 | Simulator | Run the `Purpie` scheme on an iPhone or iPad simulator; paste the pairing text (no camera) | `127.0.0.1`, `8790` for Hermes on this computer |

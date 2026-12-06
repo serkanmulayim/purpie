@@ -37,4 +37,4 @@ jobs:
           brew install xcodegen
           xcodegen generate
           xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO build-for-testing
+            -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build-for-testing

@@ -133,6 +133,7 @@ xcrun simctl uninstall "$DEVICE" app.purpie 2>/dev/null || true
 TEST_RUNNER_PAIRING="$PAIRING" TEST_RUNNER_HOST=127.0.0.1 TEST_RUNNER_PORT="$PORT" TEST_RUNNER_SHOTS="${SHOTS:-}" \
     TEST_RUNNER_CONTROL="$CONTROL" TEST_RUNNER_TIMEOUT_SCALE="${TIMEOUT_SCALE:-1}" \
     xcodebuild -project Purpie.xcodeproj -scheme Purpie -destination "platform=iOS Simulator,name=$DEVICE" \
+    -disableAutomaticPackageResolution \
     ${ONLY:+-only-testing:PurpieUITests/EchoFlowTests/$ONLY} \
     ${RETRIES:+-retry-tests-on-failure -test-iterations $((RETRIES + 1))} -derivedDataPath build/dd -resultBundlePath "$WORK/result-$(date +%s).xcresult" test 2>&1 | tee "$WORK/xcodebuild.log" | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)"
 exit "${PIPESTATUS[0]}"

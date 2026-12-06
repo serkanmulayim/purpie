@@ -6,6 +6,9 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
   xcodeVersion: "27.2" # the Xcode the recommended settings below are from (no "update settings" warning)
+  # The generated project is not in git, so the packages' fixed commits (Package.resolved, next to this file) are
+  # copied into it: Xcode then fetches exactly these commits and not whatever a version tag points to that day.
+  postGenCommand: mkdir -p Purpie.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp Package.resolved Purpie.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 configFiles:
   Debug: Config/Base.xcconfig # includes the git-ignored Config/Local.xcconfig (your Apple team)
   Release: Config/Base.xcconfig
