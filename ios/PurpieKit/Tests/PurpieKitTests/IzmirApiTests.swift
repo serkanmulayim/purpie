@@ -13,6 +13,7 @@ final class FakeIzmir: Transport, @unchecked Sendable {
     var skewSeconds: Int64 = 0 // the fake server's clock minus the real one
     var forgeNext = false // answer the next signed call without a valid signature
     var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    var refusal: String? // answer every signed call with a signed 401 that has this error object
     var queued: [String] = [] // when set: plain answers to health checks, in order (no pairing)
     var routes: ((String) -> (Int, String)?)? // a test's own answers by "METHOD /path" (nil = the ones below)
     let healthJson = #"{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}"# // health answer
@@ -112,6 +113,7 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         let answer: String
         let own = (Int64(h("X-Izmir-Time")).map { abs(now - $0) <= 300 } ?? false) ? routes?("\(request.httpMethod!) \(comps.path)") : nil
         switch comps.path {
+        case _ where refusal != nil: (code, answer) = (401, #"{"error":\#(refusal!)}"#)
         case _ where abs(now - (Int64(h("X-Izmir-Time")) ?? 0)) > 300:
             (code, answer) = (401, #"{"error":{"code":"bad_time","message":"clock"},"server_time":\#(now)}"#)
         case _ where own != nil: (code, answer) = own!
@@ -318,6 +320,32 @@ struct IzmirApiTests {
         #expect(try await api.sync(profile: "default", cursor: 0, wait: 0).cursor == 2)
         let times = server.seen.suffix(2).map { Int64($0.value(forHTTPHeaderField: "X-Izmir-Time")!)! }
         #expect((3590...3610).contains(times[1] - times[0]))
+    }
+
+    /// Only Izmir's signed "unauthorized" that names this device means revoked; other 401 refusals do not.
+    @Test func onlyARefusalThatNamesThisDeviceMeansRevoked() async throws {
+        let server = FakeIzmir()
+        let ring = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys()).keyring
+        let api = IzmirApi(base, keyring: ring, http: server)
+        /// The error of a profile list call answered with [error].
+        func refused(_ error: String) async -> Error {
+            server.refusal = error
+            do {
+                _ = try await api.profileList()
+            } catch {
+                return error
+            }
+            return NetError("not refused")
+        }
+        let revoked = await refused(#"{"code":"unauthorized","message":"This device was revoked; pair it again.","device":"d1"}"#)
+        #expect((revoked as? ApiError)?.error == "unauthorized")
+        #expect(api.revoked(revoked))
+        // A refusal made for another device, one that names none (an older Izmir), and a repeated request.
+        #expect(!api.revoked(await refused(#"{"code":"unauthorized","message":"x","device":"d2"}"#)))
+        #expect(!api.revoked(await refused(#"{"code":"unauthorized","message":"x"}"#)))
+        #expect(!api.revoked(await refused(#"{"code":"replayed","message":"x","device":"d1"}"#)))
+        #expect(!api.revoked(NetError("The answer was not signed by your Izmir (HTTP 401).")))
+        #expect(!IzmirApi(base, http: server).revoked(revoked)) // not paired: nothing to revoke
     }
 
     /// Before pairing, health and pair carry the passphrase token; a paired app signs health (an older Izmir may answer

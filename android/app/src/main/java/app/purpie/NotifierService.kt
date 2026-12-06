@@ -13,7 +13,6 @@ import app.purpie.data.Prefs
 import app.purpie.data.SavedServer
 import app.purpie.data.apiFor
 import app.purpie.data.saveKeys
-import app.purpie.net.ApiException
 import app.purpie.net.IzmirApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +92,7 @@ class NotifierService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is ApiException && e.code == 401) return // revoked: nothing to do until paired again
+                if (api.revoked(e)) return // revoked: nothing to do until paired again
                 delay(backoff(++failures))
             }
         }
@@ -130,7 +129,7 @@ class NotifierService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e is ApiException && e.code == 401) return
+                if (api.revoked(e)) return
                 delay(backoff(++failures)) // gateway restarting or offline: try again, nothing is lost (cursor)
             }
         }

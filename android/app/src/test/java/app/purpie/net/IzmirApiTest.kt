@@ -36,6 +36,7 @@ class IzmirApiTest {
     private var skewSeconds = 0L // the fake server's clock minus the real one
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
     private var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
+    private var refusal: String? = null // answer every signed call with a signed 401 that has this error object
     private var refuseEccOnly = false // the setup setting that refuses phones without post-quantum cryptography
     private val healthJson = """{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}""" // health answer
 
@@ -163,6 +164,7 @@ class IzmirApiTest {
         }
         val now = System.currentTimeMillis() / 1000 + skewSeconds
         val (code, answer) = when {
+            refusal != null -> 401 to """{"error":$refusal}"""
             kotlin.math.abs(now - h["X-Izmir-Time"]!!.toLong()) > 300 ->
                 401 to """{"error":{"code":"bad_time","message":"clock"},"server_time":$now}"""
             request.url.encodedPath == "/v1/health" -> 200 to healthJson
@@ -386,6 +388,28 @@ class IzmirApiTest {
         assertEquals(2L, api.sync("default", 0, 0).cursor)
         val (refused, retried) = seen.takeLast(2).map { it.headers["X-Izmir-Time"]!!.toLong() }
         assertTrue("retried with Izmir's clock", retried - refused in 3590L..3610L)
+    }
+
+    /** Only Izmir's signed "unauthorized" that names this phone means revoked; other 401 refusals do not. */
+    @Test
+    fun onlyARefusalThatNamesThisPhoneMeansRevoked() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val api = IzmirApi(base(), IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys()).keyring)
+        /** The error of a profile list call answered with [error]. */
+        fun refused(error: String): ApiException {
+            refusal = error
+            return assertThrows(ApiException::class.java) { kotlinx.coroutines.runBlocking { api.profiles() } }
+        }
+        val revoked = refused("""{"code":"unauthorized","message":"This device was revoked; pair it again.","device":"d1"}""")
+        assertEquals("unauthorized", revoked.error)
+        assertTrue(api.revoked(revoked))
+        // A refusal made for another device, one that names none (an older Izmir), and a repeated request.
+        assertTrue(!api.revoked(refused("""{"code":"unauthorized","message":"x","device":"d2"}""")))
+        assertTrue(!api.revoked(refused("""{"code":"unauthorized","message":"x"}""")))
+        assertTrue(!api.revoked(refused("""{"code":"replayed","message":"x","device":"d1"}""")))
+        assertTrue(!api.revoked(java.io.IOException("The answer was not signed by your Izmir (HTTP 401).")))
+        assertTrue(!IzmirApi(base(), null).revoked(revoked)) // not paired: nothing to revoke
     }
 
     /** Before pairing, health and pair carry the passphrase token; a paired app signs health (an older Izmir may answer

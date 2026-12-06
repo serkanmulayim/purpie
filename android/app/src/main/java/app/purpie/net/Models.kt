@@ -156,5 +156,6 @@ data class ErrorOut(
 data class ErrorDetail(
     val code: String, // machine code
     val message: String, // human text
+    val device: String? = null, // only with "unauthorized" for a revoked device: the id of that device
 )
 

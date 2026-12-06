@@ -1110,7 +1110,7 @@ final class AppModel {
                     try? await Task.sleep(for: .seconds(SyncRetry.quick))
                     continue
                 }
-                let rejected = (error as? ApiError)?.code == 401
+                let rejected = api.revoked(error) // only Izmir's signed "revoked" for this device; other 401s are retried
                 let problem = error is ApiError ? message(error) : "Not reachable: \(message(error))"
                 updateServer(serverId) { s in
                     s.online = false; s.problem = problem; s.unauthorized = rejected

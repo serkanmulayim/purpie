@@ -1117,7 +1117,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fresh = false
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
-                val rejected = e is ApiException && e.code == 401
+                val rejected = api.revoked(e) // only Izmir's signed "revoked" for this phone; other 401s are retried
                 updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
                     profiles = s.profiles.map { it.offline(problem) }) }
                 if (rejected) {

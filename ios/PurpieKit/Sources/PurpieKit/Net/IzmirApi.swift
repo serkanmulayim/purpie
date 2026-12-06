@@ -4,6 +4,16 @@ import Foundation
 public struct ApiError: Error, LocalizedError {
     public let code: Int // HTTP status
     public let message: String // readable text
+    public let error: String? // Izmir's error code, e.g. "unauthorized", "replayed"
+    public let device: String? // the device id a "revoked" refusal names
+
+    /// An error answer; [error] and [device] come from Izmir's error object when it sent one.
+    public init(code: Int, message: String, error: String? = nil, device: String? = nil) {
+        self.code = code
+        self.message = message
+        self.error = error
+        self.device = device
+    }
 
     /// The message, for alerts.
     public var errorDescription: String? { message }
@@ -95,8 +105,20 @@ public final class IzmirApi: Sendable {
     /// Execute a request; returns the body or throws [ApiError].
     private func call(_ method: String, _ path: String, body: Data? = nil, contentType: String = "application/json") async throws -> Data {
         let (code, bytes) = try await exchange(method, path, body: body, contentType: contentType)
-        guard (200...299).contains(code) else { throw ApiError(code: code, message: Self.errorText(code, bytes)) }
+        guard (200...299).contains(code) else {
+            let detail = (try? JSON.parse(bytes))?["error"]
+            throw ApiError(code: code, message: Self.errorText(code, bytes), error: detail?["code"]?.string,
+                           device: detail?["device"]?.string)
+        }
         return bytes
+    }
+
+    /// Whether [error] says that Izmir revoked this device: a signed 401 "unauthorized" that names this device's id.
+    /// Other refusals (a repeated request, a wrong clock, an Izmir that names no device) do not count: someone on
+    /// the network can cause those, and "revoked" deletes this Hermes's chats from the device.
+    public func revoked(_ error: Error) -> Bool {
+        guard let e = error as? ApiError, let keyring else { return false }
+        return e.code == 401 && e.error == "unauthorized" && e.device == keyring.deviceId
     }
 
     /// Execute a request and parse the JSON answer.

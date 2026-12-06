@@ -71,7 +71,12 @@ class PinnedTrust(private val pin: ByteArray) : javax.net.ssl.X509TrustManager {
 }
 
 /** Non-2xx answer from an Izmir server; [message] is the server's explanation when it gave one. */
-class ApiException(val code: Int, message: String) : IOException(message)
+class ApiException(
+    val code: Int, // HTTP status
+    message: String,
+    val error: String? = null, // Izmir's error code, e.g. "unauthorized", "replayed"
+    val device: String? = null, // the device id a "revoked" refusal names
+) : IOException(message)
 
 /** Result of a health check. */
 data class HealthResult(
@@ -140,6 +145,12 @@ class IzmirApi(
         const val OLD_IZMIR = "This Izmir is older and cannot do this yet. On the Hermes machine: " +
             "hermes plugins update izmir, then hermes gateway restart."
 
+        /** The [ApiException] for an error response: its sentence, Izmir's error code and the device it names. */
+        internal fun failure(code: Int, text: String): ApiException {
+            val detail = runCatching { json.decodeFromString<ErrorOut>(text).error }.getOrNull()
+            return ApiException(code, errorText(code, text), detail?.code, detail?.device)
+        }
+
         /** Body text of an error response as a readable sentence. */
         internal fun errorText(code: Int, text: String): String =
             runCatching { json.decodeFromString<ErrorOut>(text).error }.getOrNull()
@@ -157,9 +168,17 @@ class IzmirApi(
         withContext(Dispatchers.IO) {
             val (code, bytes) = exchange(method, path, body)
             val text = String(bytes)
-            if (code !in 200..299) throw ApiException(code, errorText(code, text))
+            if (code !in 200..299) throw failure(code, text)
             text
         }
+
+    /**
+     * Whether [e] says that Izmir revoked this phone: a signed 401 "unauthorized" that names this phone's device id.
+     * Other refusals (a repeated request, a wrong clock, an Izmir that names no device) do not count: someone on
+     * the network can cause those, and "revoked" deletes this Hermes's chats from the phone.
+     */
+    fun revoked(e: Throwable): Boolean = e is ApiException && e.code == 401 && e.error == "unauthorized" &&
+        keyring != null && e.device == keyring.deviceId
 
     /**
      * Send one request, signed when paired, and return (HTTP status, body). Throws [IOException] when a signed
@@ -402,14 +421,14 @@ class IzmirApi(
     /** Download a file as Izmir stores it (still encrypted), to keep on the phone. */
     suspend fun downloadSealed(profile: String, fileId: String): ByteArray = withContext(Dispatchers.IO) {
         val (code, blob) = exchange("GET", "${p(profile)}/files/$fileId", null)
-        if (code !in 200..299) throw ApiException(code, errorText(code, String(blob)))
+        if (code !in 200..299) throw failure(code, String(blob))
         blob
     }
 
     /** Download and decrypt a file with the key from its message. */
     suspend fun download(profile: String, fileId: String, key: ByteArray): ByteArray = withContext(Dispatchers.IO) {
         val (code, blob) = exchange("GET", "${p(profile)}/files/$fileId", null)
-        if (code !in 200..299) throw ApiException(code, errorText(code, String(blob)))
+        if (code !in 200..299) throw failure(code, String(blob))
         IzmirCrypto.unsealFile(key, fileId, blob)
     }
 
