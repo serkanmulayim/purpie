@@ -120,8 +120,9 @@ struct AddServerScreen: View {
                     .padding(.horizontal, 16).padding(.vertical, 8)
             }
             SectionTitle(text: Platform.isMac ? "4 · Paste the pairing text" : "5 · Or enter it by hand")
-            Note(text: "Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or " +
-                 "this device reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
+            Note(text: "Paste the text printed under the QR (izmir1.…). Leave the address empty: it is inside the code (for " +
+                 "example your Hermes's Tailscale name). Fill it in only when the code has none, or when this device reaches " +
+                 "Hermes at another address, such as 127.0.0.1 through an SSH tunnel.")
             Field(label: "Pairing text (izmir1.…)", text: Binding(get: { pairing },
                                                                   set: { pairing = $0.trimmingCharacters(in: .whitespacesAndNewlines) }), lines: 4)
             if !pairing.isEmpty {

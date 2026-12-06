@@ -156,8 +156,9 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                 .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 5.") }
         }, enabled = !state.busy, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Scan QR code") }
         Section("5 · Or enter it by hand")
-        Note("Paste the text printed under the QR (izmir1.…). Fill in the address only when the code has none, or this " +
-            "phone reaches Hermes another way: the same Wi-Fi, a VPN such as Tailscale, or an SSH tunnel.")
+        Note("Paste the text printed under the QR (izmir1.…). Leave the address empty: it is inside the code (for " +
+            "example your Hermes's Tailscale name). Fill it in only when the code has none, or when this phone reaches " +
+            "Hermes at another address, such as 127.0.0.1 through an SSH tunnel.")
         OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (izmir1.…)") },
             minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         if (pairing.isNotBlank()) {
