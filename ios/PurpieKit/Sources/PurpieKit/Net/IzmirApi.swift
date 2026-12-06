@@ -385,11 +385,13 @@ public final class IzmirApi: Sendable {
     /// Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened.
     private func sendSealed(profile: String, id: String, conversationId: String, type: String, plain: JSON) async throws -> MessageOut {
         let ring = try keys()
-        let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), plain.data) {
-            IzmirCrypto.msgAad(conversationId, id, "user", type, $0)
+        let answer = try await withCurrentKey {
+            let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), plain.data) {
+                IzmirCrypto.msgAad(conversationId, id, "user", type, $0)
+            }
+            let req = obj(("id", .string(id)), ("conversation_id", .string(conversationId)), ("type", .string(type)), ("enc", env))
+            return try await self.callJSON("POST", "\(self.p(profile))/messages", body: req)
         }
-        let req = obj(("id", .string(id)), ("conversation_id", .string(conversationId)), ("type", .string(type)), ("enc", env))
-        let answer = try await callJSON("POST", "\(p(profile))/messages", body: req)
         await ensureKeys(answer)
         return MessageOut(json: openMessage(answer["message"] ?? .object([])))
     }
@@ -418,10 +420,24 @@ public final class IzmirApi: Sendable {
     public func renameConversation(profile: String, conversationId: String, title: String) async throws {
         let ring = try keys()
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), Data(clean.utf8)) {
-            IzmirCrypto.titleAad(conversationId, $0)
+        _ = try await withCurrentKey {
+            let env = try IzmirCrypto.sealEnvelope(ring.current, try ring.currentKek(), Data(clean.utf8)) {
+                IzmirCrypto.titleAad(conversationId, $0)
+            }
+            return try await self.call("PATCH", "\(self.p(profile))/conversations/\(conversationId)",
+                                       body: obj(("title", env)).data)
         }
-        _ = try await call("PATCH", "\(p(profile))/conversations/\(conversationId)", body: obj(("title", env)).data)
+    }
+
+    /// Run [attempt], which seals with the current KEK and sends. Izmir refuses a KEK that is not its current one
+    /// with "old_key" (it rotated since this device fetched the keys): fetch them and run [attempt] once more.
+    private func withCurrentKey<T>(_ attempt: () async throws -> T) async throws -> T {
+        do {
+            return try await attempt()
+        } catch let e as ApiError where e.error == "old_key" {
+            try await refreshKeys()
+            return try await attempt()
+        }
     }
 
     /// Delete a conversation of one profile (messages and files on the Hermes machine too).

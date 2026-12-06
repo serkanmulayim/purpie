@@ -99,6 +99,11 @@ final class FakeIzmir: Transport, @unchecked Sendable {
             ("enc", enc), ("status", "sent"), ("created", 3.0)))).text
     }
 
+    /// Whether the envelope in a request body names the server's current KEK.
+    func sealedWithCurrent(_ request: URLRequest) -> Bool {
+        String(data: request.httpBody ?? Data(), encoding: .utf8)?.contains("\"kek\":\"\(keks.last!.0)\"") ?? false
+    }
+
     /// A signed call as Izmir handles it: check the device's signature and clock, then sign the answer.
     func signedAnswer(_ request: URLRequest) throws -> (Int, [String: String], Data) {
         let h = { (k: String) in request.value(forHTTPHeaderField: k) ?? "" }
@@ -121,6 +126,10 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         case "/v1/keys": (code, answer) = (200, try wrappedKeys().text)
         case "/v1/profiles": (code, answer) = (200, #"{"profiles":[{"id":"default","name":"Home"}]}"#)
         case "/v1/p/default/sync": (code, answer) = (200, try syncAnswer())
+        // As Izmir: a message or title sealed with a KEK that is not the current one is refused.
+        case "/v1/p/default/messages" where !sealedWithCurrent(request),
+             "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH" && !sealedWithCurrent(request):
+            (code, answer) = (409, #"{"error":{"code":"old_key","message":"Fetch the keys and send it again."}}"#)
         case "/v1/p/default/messages": (code, answer) = (200, try storedAnswer(request.httpBody ?? Data()))
         case "/v1/p/default/files" where request.httpMethod == "POST": (code, answer) = (200, "{}")
         case "/v1/p/default/conversations/c9" where request.httpMethod == "PATCH": (code, answer) = (200, "{}")
@@ -278,6 +287,23 @@ struct IzmirApiTests {
             messages: events.filter { $0.s("kind") == "message" }.map { $0["data"]! })
         #expect(opened.first { $0.kind == "conversation" }?.data["title"]?.string == "Home")
         #expect(opened.first { $0.kind == "message" }?.data["body"]?["text"]?.string == "Merhaba")
+    }
+
+    /// Izmir refuses a message or title sealed with a KEK from before a rotation: the app fetches the keys and sends
+    /// it once more, sealed with the new KEK.
+    @Test func sealedWithAnOldKeyIsSentAgainWithTheNewOne() async throws {
+        let server = FakeIzmir()
+        let paired = try await IzmirApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
+        let api = IzmirApi(base, keyring: paired.keyring, http: server)
+        server.keks.append(("k2", IzmirCrypto.newKey())) // rotation on the server; this device has not heard of it
+        let sent = try await api.sendText(profile: "default", id: "m7", conversationId: "c9", text: "after the rotation")
+        #expect(sent.body["text"]?.string == "after the rotation")
+        #expect(server.seen.dropFirst().map { $0.url!.path } == ["/v1/p/default/messages", "/v1/keys", "/v1/p/default/messages"])
+        #expect(paired.keyring.current == "k2")
+        server.keks.append(("k3", IzmirCrypto.newKey()))
+        try await api.renameConversation(profile: "default", conversationId: "c9", title: "New name")
+        #expect(server.seen.suffix(3).map { $0.httpMethod! } == ["PATCH", "GET", "PATCH"])
+        #expect(paired.keyring.current == "k3")
     }
 
     /// After a rotation Izmir locks stored items again with the new KEK and stops handing out the old one: the

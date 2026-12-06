@@ -436,18 +436,31 @@ class IzmirApi(
     suspend fun commands(profile: String): List<Command> =
         json.decodeFromString<CommandsOut>(call("GET", "${p(profile)}/commands")).commands
 
+    /**
+     * Run [attempt], which seals with the current KEK and sends. Izmir refuses a KEK that is not its current one
+     * with "old_key" (it rotated since this phone fetched the keys): fetch them and run [attempt] once more.
+     */
+    private suspend fun <T> withCurrentKey(attempt: suspend () -> T): T = try {
+        attempt()
+    } catch (e: ApiException) {
+        if (e.error != "old_key") throw e
+        refreshKeys()
+        attempt()
+    }
+
     /** Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened. */
     private suspend fun sendSealed(profile: String, id: String, conversationId: String, type: String,
                                    plain: JsonObject): SendOut {
         val ring = keys()
-        val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), plain.toString().toByteArray()) {
-            IzmirCrypto.msgAad(conversationId, id, "user", type, it)
+        val answer = withCurrentKey {
+            val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), plain.toString().toByteArray()) {
+                IzmirCrypto.msgAad(conversationId, id, "user", type, it)
+            }
+            val req = buildJsonObject {
+                put("id", id); put("conversation_id", conversationId); put("type", type); put("enc", env)
+            }
+            json.parseToJsonElement(call("POST", "${p(profile)}/messages", req.toString().toRequestBody(jsonType))).jsonObject
         }
-        val req = buildJsonObject {
-            put("id", id); put("conversation_id", conversationId); put("type", type); put("enc", env)
-        }
-        val answer = json.parseToJsonElement(call("POST", "${p(profile)}/messages",
-            req.toString().toRequestBody(jsonType))).jsonObject
         ensureKeys(answer)
         val opened = JsonObject(answer + ("message" to openMessage(answer["message"]!!.jsonObject)))
         return json.decodeFromJsonElement(SendOut.serializer(), opened)
@@ -476,11 +489,13 @@ class IzmirApi(
     /** Rename a conversation of one profile (the title is sealed). */
     suspend fun renameConversation(profile: String, conversationId: String, title: String) {
         val ring = keys()
-        val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), title.trim().toByteArray()) {
-            IzmirCrypto.titleAad(conversationId, it)
+        withCurrentKey {
+            val env = IzmirCrypto.sealEnvelope(ring.current, ring.currentKek(), title.trim().toByteArray()) {
+                IzmirCrypto.titleAad(conversationId, it)
+            }
+            call("PATCH", "${p(profile)}/conversations/$conversationId",
+                buildJsonObject { put("title", env) }.toString().toRequestBody(jsonType))
         }
-        call("PATCH", "${p(profile)}/conversations/$conversationId",
-            buildJsonObject { put("title", env) }.toString().toRequestBody(jsonType))
     }
 
     /** Delete a conversation of one profile (messages and files on the Hermes machine too). */

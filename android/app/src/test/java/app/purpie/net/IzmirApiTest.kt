@@ -37,6 +37,7 @@ class IzmirApiTest {
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
     private var oldIzmir = false // answer health unsigned even when it comes signed (an Izmir from before)
     private var refusal: String? = null // answer every signed call with a signed 401 that has this error object
+    private val oldKey = """{"error":{"code":"old_key","message":"Fetch the keys and send it again."}}""" // Izmir's refusal
     private var refuseEccOnly = false // the setup setting that refuses phones without post-quantum cryptography
     private val healthJson = """{"server":"izmir","version":"0.2.0","protocol":{"min":1,"max":1}}""" // health answer
 
@@ -171,6 +172,11 @@ class IzmirApiTest {
             request.url.encodedPath == "/v1/keys" -> 200 to wrappedKeys().toString()
             request.url.encodedPath == "/v1/profiles" -> 200 to """{"profiles":[{"id":"default","name":"Home"}]}"""
             request.url.encodedPath == "/v1/p/default/sync" -> 200 to syncAnswer()
+            // As Izmir: a message or title sealed with a KEK that is not the current one is refused.
+            request.url.encodedPath == "/v1/p/default/messages" && !String(body).contains("\"kek\":\"${keks.keys.last()}\"") ->
+                409 to oldKey
+            request.url.encodedPath == "/v1/p/default/conversations/c9" && request.method == "PATCH" &&
+                !String(body).contains("\"kek\":\"${keks.keys.last()}\"") -> 409 to oldKey
             request.url.encodedPath == "/v1/p/default/messages" -> 200 to storedAnswer(body)
             request.url.encodedPath == "/v1/p/default/files" && request.method == "POST" -> 200 to "{}"
             request.url.encodedPath == "/v1/p/default/conversations/c9" && request.method == "PATCH" -> 200 to "{}"
@@ -339,6 +345,26 @@ class IzmirApiTest {
         val opened = api.openStored(conversations, messages)
         assertEquals("Home", opened.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
         assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+    }
+
+    /** Izmir refuses a message or title sealed with a KEK from before a rotation: the app fetches the keys and
+     * sends it once more, sealed with the new KEK. */
+    @Test
+    fun sealedWithAnOldKeyIsSentAgainWithTheNewOne() = runTest {
+        serve()
+        val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
+        val paired = IzmirApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys())
+        val api = IzmirApi(base(), paired.keyring)
+        keks["k2"] = IzmirCrypto.newKey() // rotation on the server; this phone has not heard of it
+        val sent = api.sendText("default", "m7", "c9", "after the rotation")
+        assertEquals("after the rotation", sent.message.body["text"]!!.jsonPrimitive.content)
+        assertEquals(listOf("/v1/p/default/messages", "/v1/keys", "/v1/p/default/messages"),
+            seen.drop(1).map { it.url.encodedPath })
+        assertEquals("k2", paired.keyring.current)
+        keks["k3"] = IzmirCrypto.newKey()
+        api.renameConversation("default", "c9", "New name")
+        assertEquals(listOf("PATCH", "GET", "PATCH"), seen.takeLast(3).map { it.method })
+        assertEquals("k3", paired.keyring.current)
     }
 
     /**
