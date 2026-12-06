@@ -29,4 +29,6 @@ if [ "${1:-}" = "--install" ]; then
     rm -rf /Applications/Purpie.app
     cp -R "$MAC/build/Purpie.app" /Applications/Purpie.app
     echo "Installed /Applications/Purpie.app"
+    # Only the installed app stays: every other copy would be one more "Purpie" in Spotlight.
+    rm -rf "$MAC/build/Purpie.app" "$MAC/build/dd/Build/Products"
 fi

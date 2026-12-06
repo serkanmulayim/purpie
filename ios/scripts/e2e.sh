@@ -62,6 +62,8 @@ cleanup() {
     [ -n "${WATCHER:-}" ] && kill "$WATCHER" 2>/dev/null
     [ -n "${HEALTH:-}" ] && kill "$HEALTH" 2>/dev/null
     [ -f "$WORK/gateway.pid" ] && kill "$(cat "$WORK/gateway.pid")" 2>/dev/null
+    # The built apps are deleted: each would be one more "Purpie" in Spotlight (the next run links them again).
+    rm -rf "$IOS/build/dd/Build/Products"
     true
 }
 trap cleanup EXIT INT TERM
