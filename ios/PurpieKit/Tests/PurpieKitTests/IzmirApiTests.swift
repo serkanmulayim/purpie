@@ -30,6 +30,12 @@ final class FakeIzmir: Transport, @unchecked Sendable {
         let path = request.url!.path
         if !queued.isEmpty { return (200, [:], Data(queued.removeFirst().utf8)) }
         let device = request.value(forHTTPHeaderField: "X-Izmir-Device")
+        // As Izmir: a passphrase token whose time is over 5 minutes off is refused with Izmir's time.
+        let now = Int64(Date().timeIntervalSince1970) + skewSeconds
+        if request.value(forHTTPHeaderField: "X-Izmir-Token") != nil,
+           let time = Int64(request.value(forHTTPHeaderField: "X-Izmir-Time") ?? ""), abs(now - time) > 300 {
+            return (401, [:], Data(#"{"error":{"code":"bad_time","message":"clock"},"server_time":\#(now)}"#.utf8))
+        }
         if path == "/v1/pair" { return try pairAnswer(request) }
         if path == "/v1/health", device == nil || oldIzmir { return (200, [:], Data(healthJson.utf8)) }
         return try signedAnswer(request)
@@ -384,15 +390,58 @@ struct IzmirApiTests {
         #expect(!IzmirApi(base, http: server).revoked(revoked)) // not paired: nothing to revoke
     }
 
-    /// Before pairing, health and pair carry the passphrase token; a paired app signs health, accepts only a signed
-    /// answer to it, and never sends the token.
+    /// Before pairing, a passphrase token whose time Izmir refuses is sent again once with Izmir's clock.
+    @Test func tokenClockIsCorrected() async throws {
+        let server = FakeIzmir()
+        let key = Data(repeating: 7, count: 32)
+        let address = "https://token-clock.test:8790" // its own address: the clock difference is kept per address
+        server.skewSeconds = 3600 // the device's clock is an hour behind Izmir's
+        #expect(try await IzmirApi(address, http: server, tokenKey: key).health().1 == .ok)
+        #expect(server.seen.count == 2)
+        let times = server.seen.map { Int64($0.value(forHTTPHeaderField: "X-Izmir-Time")!)! }
+        #expect((3590...3610).contains(times[1] - times[0]))
+        let nonces = server.seen.map { $0.value(forHTTPHeaderField: "X-Izmir-Nonce")! }
+        #expect(nonces[0] != nonces[1]) // a new random value
+        #expect(server.seen[1].value(forHTTPHeaderField: "X-Izmir-Token")
+                == IzmirCrypto.requestToken(key, "GET", "/v1/health", String(times[1]), nonces[1], Data()))
+        // The next call uses the corrected clock at once.
+        _ = try await IzmirApi(address, http: server, tokenKey: key).health()
+        #expect(server.seen.count == 3)
+        // Izmir's clock changes again (the VM's clock was set): one refusal, then corrected again.
+        server.skewSeconds = -7200
+        #expect(try await IzmirApi(address, http: server, tokenKey: key).health().1 == .ok)
+        #expect(server.seen.count == 5)
+    }
+
+    /// Before pairing, health and pair carry a passphrase token made for that one request, each with its time and a
+    /// new random value; a paired app signs health, accepts only a signed answer to it, and never sends a token.
     @Test func tokenBeforePairingSignedHealthAfter() async throws {
         let server = FakeIzmir()
-        let fresh = IzmirApi("https://other.test:8790", http: server, token: "tok")
+        let key = Data(repeating: 7, count: 32)
+        let fresh = IzmirApi("https://other.test:8790", http: server, tokenKey: key)
         _ = try await fresh.health()
+        _ = try await fresh.health() // the same call again: another random value, so another token
         let paired = try await fresh.pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
-        #expect(server.seen.map { $0.value(forHTTPHeaderField: "X-Izmir-Token") } == ["tok", "tok"])
+        #expect(server.seen.count == 3)
+        for request in server.seen {
+            let nonce = request.value(forHTTPHeaderField: "X-Izmir-Nonce") ?? ""
+            let time = request.value(forHTTPHeaderField: "X-Izmir-Time") ?? ""
+            let token = IzmirCrypto.requestToken(key, request.httpMethod ?? "", request.url?.path ?? "", time, nonce,
+                                                 request.httpBody ?? Data())
+            #expect(nonce.count == 22) // 16 random bytes
+            #expect(abs(Int64(Date().timeIntervalSince1970) - (Int64(time) ?? 0)) < 60)
+            #expect(request.value(forHTTPHeaderField: "X-Izmir-Token") == token)
+        }
+        #expect(server.seen.map { $0.url?.path } == ["/v1/health", "/v1/health", "/v1/pair"])
+        #expect(server.seen[2].httpBody?.isEmpty == false) // the pairing token covers its body
+        #expect(Set(server.seen.map { $0.value(forHTTPHeaderField: "X-Izmir-Nonce") }).count == 3)
+        #expect(Set(server.seen.map { $0.value(forHTTPHeaderField: "X-Izmir-Token") }).count == 3)
         #expect(server.seen[0].value(forHTTPHeaderField: "X-Izmir-Signature") == nil)
+        // Without a passphrase no token, no time and no random value are sent.
+        _ = try await IzmirApi("https://other.test:8790", http: server).health()
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Token") == nil)
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Time") == nil)
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Nonce") == nil)
         let api = IzmirApi("https://other.test:8790", keyring: paired.keyring, http: server)
         #expect(try await api.health().1 == .ok)
         #expect(server.seen.last?.value(forHTTPHeaderField: "X-Izmir-Device") == "d1")

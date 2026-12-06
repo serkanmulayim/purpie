@@ -206,7 +206,12 @@ class IzmirApiTest {
                 seen += request
                 val unsignedHealth = request.url.encodedPath == "/v1/health" &&
                     (request.headers["X-Izmir-Device"] == null || oldIzmir)
+                // As Izmir: a passphrase token whose time is over 5 minutes off is refused with Izmir's time.
+                val now = System.currentTimeMillis() / 1000 + skewSeconds
+                val tokenTime = request.headers["X-Izmir-Time"]?.takeIf { request.headers["X-Izmir-Token"] != null }
                 return when {
+                    tokenTime != null && kotlin.math.abs(now - tokenTime.toLong()) > 300 -> MockResponse.Builder().code(401)
+                        .body("""{"error":{"code":"bad_time","message":"clock"},"server_time":$now}""").build()
                     request.url.encodedPath == "/v1/pair" -> pairAnswer(request)
                     unsignedHealth -> ok(healthJson)
                     else -> signedAnswer(request)
@@ -450,17 +455,60 @@ class IzmirApiTest {
         assertTrue(!IzmirApi(base(), null).revoked(revoked)) // not paired: nothing to revoke
     }
 
-    /** Before pairing, health and pair carry the passphrase token; a paired app signs health, accepts only a signed
-     * answer to it, and never sends the token. */
+    /** Before pairing, a passphrase token whose time Izmir refuses is sent again once with Izmir's clock. */
+    @Test
+    fun tokenClockIsCorrected() = runTest {
+        serve()
+        val key = ByteArray(32) { 7 }
+        skewSeconds = 3600 // the phone's clock is an hour behind Izmir's
+        assertEquals(Compat.OK, IzmirApi(base(), null, tokenKey = key).health().second)
+        assertEquals(2, seen.size)
+        val (refused, retried) = seen.map { it.headers["X-Izmir-Time"]!!.toLong() }
+        assertTrue("retried with Izmir's clock", retried - refused in 3590L..3610L)
+        assertTrue(seen[0].headers["X-Izmir-Nonce"] != seen[1].headers["X-Izmir-Nonce"]) // a new random value
+        assertEquals(IzmirCrypto.requestToken(key, "GET", "/v1/health", retried.toString(),
+            seen[1].headers["X-Izmir-Nonce"]!!, ByteArray(0)), seen[1].headers["X-Izmir-Token"])
+        // The next call uses the corrected clock at once.
+        IzmirApi(base(), null, tokenKey = key).health()
+        assertEquals(3, seen.size)
+        // Izmir's clock changes again (the VM's clock was set): one refusal, then corrected again.
+        skewSeconds = -7200
+        assertEquals(Compat.OK, IzmirApi(base(), null, tokenKey = key).health().second)
+        assertEquals(5, seen.size)
+    }
+
+    /** Before pairing, health and pair carry a passphrase token made for that one request, each with its time and a
+     * new random value; a paired app signs health, accepts only a signed answer to it, and never sends a token. */
     @Test
     fun tokenBeforePairingSignedHealthAfter() = runTest {
         serve()
         val text = IzmirCrypto.PairingText("", "ABCD-EFGH", IzmirCrypto.publicBytes(static.public), ByteArray(32))
-        val fresh = IzmirApi(base(), null, token = "tok")
+        val key = ByteArray(32) { 7 }
+        val fresh = IzmirApi(base(), null, tokenKey = key)
         fresh.health()
+        fresh.health() // the same call again: another random value, so another token
         val paired = fresh.pair(text, "Pixel", SoftwareDeviceKeys())
-        assertEquals(listOf("tok", "tok"), seen.map { it.headers["X-Izmir-Token"] })
+        assertEquals(3, seen.size)
+        for (request in seen) {
+            val nonce = request.headers["X-Izmir-Nonce"]!!
+            val time = request.headers["X-Izmir-Time"]!!
+            val target = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
+            val body = request.body?.toByteArray() ?: ByteArray(0)
+            assertEquals(22, nonce.length) // 16 random bytes
+            assertTrue(kotlin.math.abs(System.currentTimeMillis() / 1000 - time.toLong()) < 60)
+            assertEquals(IzmirCrypto.requestToken(key, request.method, target, time, nonce, body),
+                request.headers["X-Izmir-Token"])
+        }
+        assertEquals(listOf("/v1/health", "/v1/health", "/v1/pair"), seen.map { it.url.encodedPath })
+        assertTrue(seen[2].body!!.size > 0) // the pairing token covers its body
+        assertEquals(3, seen.map { it.headers["X-Izmir-Nonce"] }.toSet().size)
+        assertEquals(3, seen.map { it.headers["X-Izmir-Token"] }.toSet().size)
         assertEquals(null, seen[0].headers["X-Izmir-Signature"])
+        // Without a passphrase no token, no time and no random value are sent.
+        IzmirApi(base(), null).health()
+        assertEquals(null, seen.last().headers["X-Izmir-Token"])
+        assertEquals(null, seen.last().headers["X-Izmir-Time"])
+        assertEquals(null, seen.last().headers["X-Izmir-Nonce"])
         val api = IzmirApi(base(), paired.keyring)
         assertEquals(Compat.OK, api.health().second)
         assertEquals("d1", seen.last().headers["X-Izmir-Device"])

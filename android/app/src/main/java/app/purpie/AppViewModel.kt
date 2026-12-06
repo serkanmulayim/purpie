@@ -710,10 +710,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _state.update { it.copy(connectionTest = "Testing…") }
-            val token = salt?.let { withContext(Dispatchers.Default) { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, it)) } }
+            val tokenKey = salt?.let { withContext(Dispatchers.Default) { IzmirCrypto.tokenKey(IzmirCrypto.passphraseKey(passphrase, it)) } }
             val text = Address.url(host, port).fold(
                 onSuccess = { clean ->
-                    runCatching { IzmirApi(clean, null, http = IzmirApi.client(pin, proxy), token = token).health() }.fold(
+                    runCatching { IzmirApi(clean, null, http = IzmirApi.client(pin, proxy), tokenKey = tokenKey).health() }.fold(
                         onSuccess = { (ms, compat) -> "✓ Izmir server reachable ($ms ms)" +
                             (compat.notice?.let { "\n⚠ $it" } ?: "") },
                         onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
@@ -741,13 +741,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ).getOrThrow()
         // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
         val client = IzmirApi.client(pairing.tlsPin, pairing.proxy)
-        val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
-        IzmirApi(clean, http = client, token = token).health()
+        val tokenKey = pairing.salt?.let { IzmirCrypto.tokenKey(psk) } // lets this phone through before it is paired
+        IzmirApi(clean, http = client, tokenKey = tokenKey).health()
         // Post-quantum when Izmir offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
         val postQuantum = pairing.pqFingerprint != null && TestHooks.sdkInt() >= IzmirCrypto.PQ_MIN_SDK
         val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID(), postQuantum) // new hardware-held keys
         val paired = try {
-            IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
+            IzmirApi(clean, http = client, tokenKey = tokenKey).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
                 IzmirCrypto.capabilities(TestHooks.sdkInt()))
         } catch (e: Exception) {
             device.delete()
