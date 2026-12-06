@@ -168,6 +168,8 @@ about 20 minutes; it keeps the screenshots).
 
 Izmir offers two pairing modes from one QR ([the two modes](https://github.com/serkanmulayim/izmir/blob/main/docs/chapters/encryption-and-pairing-protocol.md#the-two-modes)),
 with nothing to turn on. The app lists what it supports (from its system version) and gets the best mode.
+Izmir refuses P-256 pairings unless its setup allows them: for the P-256 cases below (T1, T3, steps 2 to 4) run
+`hermes izmir setup --ecc-only-phones` first. The end-to-end scripts start their gateway with that setting.
 
 | # | Device | Expected |
 |---|---|---|
@@ -191,7 +193,7 @@ What to try on each:
 4. A Hermes whose Python lacks the algorithms (`hermes izmir status` says so): every device pairs with P-256,
    Settings says that this Hermes does not support PQC, and the pair-again notice never appears.
 5. A Purpie build from before post-quantum pairing with a current Izmir: "This pairing code needs a newer app; update Purpie".
-6. A Hermes that refuses ECC-only phones (`hermes izmir setup --no-ecc-only-phones`): a device of T1 or T3 gets
+6. A Hermes that refuses ECC-only phones (the default; `hermes izmir setup --no-ecc-only-phones`): a device of T1 or T3 gets
    "This Hermes accepts only phones with post-quantum cryptography (PQC)…" when it pairs; T2 and T4 pair as before.
 
 Where the keys are: an emulator and the Simulator have no key hardware, so hardware-held keys are checked on a

@@ -39,6 +39,9 @@ def main() -> None:
         host, port = address.rsplit(":", 1)
         store.save_shared_config(shared.get("host", host), int(shared.get("port", port)), app_address=address)
     args = type("Args", (), {"izmir_cmd": "pair"})()
+    store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
+    db = store.devices_store()
+    made: list[tuple] = []  # the rows of the codes made so far
     for _ in range(count):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -47,9 +50,12 @@ def main() -> None:
         if not found:
             sys.exit("no pairing text in the output of `izmir pair`")
         print(found.group(0), flush=True)
+        # Test codes only: Izmir ends the earlier codes when it makes a new one, so they are put back each time.
+        with db._lock:
+            db._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts) VALUES (?, ?, ?)", made)
+            db._db.commit()
+            made = [tuple(r) for r in db._db.execute("SELECT code_hash, expires, attempts FROM pair_codes")]
     # Test codes only: keep them valid for 2 hours instead of 5 minutes, so a long test run can use the last ones.
-    store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
-    db = store.devices_store()
     with db._lock:
         db._db.execute("UPDATE pair_codes SET expires = ?", (time.time() + 2 * 3600,))
         db._db.commit()

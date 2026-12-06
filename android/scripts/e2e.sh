@@ -82,6 +82,7 @@ start_gateway() {
     # notification answers "not sent", and nothing is posted anywhere.
     (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
         exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5 --pair-limit 1000 \
+        --ecc-only-phones \
         --notifications "$NTFY_APP_URL") >"$log" 2>&1 &
     echo $! >"$WORK/gateway.pid"
     for _ in $(seq 1 60); do
