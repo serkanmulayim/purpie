@@ -92,20 +92,12 @@
     "salt": "dcdddedfe0e1e2e3e4e5e6e7e8e9eaeb",
     "iterations": 600000,
     "key": "6a4991d9cdd4ee462293ba5d8f18cda9c9ef2dbb0f71013b38c7e280e5ad53ce",
-    "token_key": "b0dc02d12882f88715a389da9d87a618c0fbf5c0eab15700f0b326e7dfd1b579",
-    "token_method": "POST",
-    "token_path": "/v1/pair",
-    "token_time": "1000",
-    "token_nonce": "5ufo6err7O3u7_Dx8vP09Q",
-    "token_body": "{\"epk\":\"AAAA\",\"box\":\"AAAA\"}",
+    "api_token": "sNwC0SiC-IcVo4nanYemGMD79cDqsVcA8LMm59_RtXk",
     "req_key": "ec333324356b816f3fde00b0075f7241fcff754709ee1f8c2929ec402bef5221",
     "resp_key": "d34ae94aebccc1e0f1291012ad0fc1c43633d15e7652b0c2c1915ee36c1fdce4",
     "req_box": "goOEhYaHiImKi4yNFsyfeDHyqGXlhKj3knfP0BoMwGuXQYNGRGa-nm83qpzNtFE5eabrqW4fzuMPTFw4LNwbDsfxNKQDC9o5QCwk30tDDk_JlMU76vMQ1qCfypaqWgYkgSNTOlbx7-NYnRW_2zhH-NCVKJvrRNAGA0_hrox8xFX_HHzbQCuC0JgUoai8GRZz3VwRIrkb55TH2nwnEF2nIUFwhD_oc-bRCuNBNuZq4v3qvnkAVbOaa-EGShKLAsZSKaldiMLnQslRHGi8B_Kx2TtKgFS_1vjvlw-l9cvOrOeGwuxAAx_9QaD8XH6wCDEHjSmeL7zCDAHE7cZEyviM-Ea3GvAhJWYcwl_Wn28rZct_",
     "resp_box": "jI2Oj5CRkpOUlZaXbM4vngSRtQyY04kfeMNbz0_e1U8ieWWGAqWJ1IyjDCu0C6t4wg",
-    "pairing_text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucC3N3e3-Dh4uPk5ebn6Onq6w",
-    "token_string": "izmir/v1|token|POST|/v1/pair|1000|5ufo6err7O3u7_Dx8vP09Q|bE-lLOIBpJ6nzjoQnTaLYDE07OeFLnU_BKKsdn_9EEY",
-    "token": "2EHM_ox5Todv5kWCY4F4qAL6DfBTOP6m3Srq6Mbe1B4",
-    "token_no_body": "1LHJfoEuFTfVtew8HXYLBlXgVkkKoNkKb3j6880KZlI"
+    "pairing_text": "izmir1.ETE5Mi4xNjguMS4zMDo4NzkwQUJDRC1FRkdIA6YvBI82c1mAnC1GwgSdfXvyaMPAc8RydTyxiiSorSCxyMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5ucC3N3e3-Dh4uPk5ebn6Onq6w"
   },
   "proxy": {
     "address": "izmir.example.com:443",

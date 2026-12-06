@@ -323,23 +323,8 @@ object IzmirCrypto {
     /** AAD of the pairing response. */
     fun pairRespAad(appEpk: String, serverEpk: String) = "$V|pair|resp|$appEpk|$serverEpk"
 
-    /** Key of the passphrase token on unsigned calls; it is never sent and does not reveal the passphrase. */
-    fun tokenKey(psk: ByteArray): ByteArray = hkdf(psk, "api-token")
-
-    /** What a passphrase token covers: the same fields as a request signature; [path] is the path and query as sent. */
-    fun tokenString(method: String, path: String, time: String, nonce: String, body: ByteArray) =
-        "$V|token|${method.uppercase()}|$path|$time|$nonce|${bodyHash(body)}"
-
-    /**
-     * The passphrase token of one unsigned call (X-Izmir-Token): HMAC-SHA256 with [key] over [tokenString].
-     * Izmir checks it like a signed call: [time] (X-Izmir-Time) must be near its clock and [nonce] (X-Izmir-Nonce)
-     * is accepted once, so a token read on the way cannot be used again.
-     */
-    fun requestToken(key: ByteArray, method: String, path: String, time: String, nonce: String, body: ByteArray): String {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(key, "HmacSHA256"))
-        return b64e(mac.doFinal(tokenString(method, path, time, nonce, body).toByteArray()))
-    }
+    /** The token sent with unsigned calls when Izmir has a passphrase (X-Izmir-Token); it does not reveal the passphrase. */
+    fun apiToken(psk: ByteArray): String = b64e(hkdf(psk, "api-token"))
 
     /** Key of the pairing request (only the server's static key can derive it too); [psk]: the passphrase key or empty. */
     fun pairReqKey(es: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + psk, "pair-req")

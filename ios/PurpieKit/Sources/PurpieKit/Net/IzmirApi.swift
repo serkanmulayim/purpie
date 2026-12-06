@@ -77,16 +77,16 @@ public final class IzmirApi: Sendable {
     private let keyring: Keyring? // this device's keys; nil before pairing (calls are then unsigned)
     private let onKeysChanged: @Sendable () -> Void // persist the keyring after a rotation
     private let http: Transport // network (pinned URLSession, or a fake in tests)
-    private let tokenKey: Data? // before pairing, when Izmir has a passphrase: makes each call's token
+    private let token: String? // before pairing, when Izmir has a passphrase: the token derived from it
 
     /// A client for [baseUrl].
     public init(_ baseUrl: String, keyring: Keyring? = nil, onKeysChanged: @escaping @Sendable () -> Void = {},
-                http: Transport, tokenKey: Data? = nil) {
+                http: Transport, token: String? = nil) {
         self.baseUrl = baseUrl
         self.keyring = keyring
         self.onKeysChanged = onKeysChanged
         self.http = http
-        self.tokenKey = tokenKey
+        self.token = token
     }
 
     /// Body text of an error response as a readable sentence.
@@ -144,16 +144,10 @@ public final class IzmirApi: Sendable {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         let nonce = IzmirCrypto.newNonce()
-        let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
-        let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
-        // Before pairing: a token that fits this request only, with the time and a nonce as a signed call has.
-        if ring == nil, let tokenKey {
-            req.setValue(time, forHTTPHeaderField: "X-Izmir-Time")
-            req.setValue(nonce, forHTTPHeaderField: "X-Izmir-Nonce")
-            req.setValue(IzmirCrypto.requestToken(tokenKey, method, target, time, nonce, bytes),
-                         forHTTPHeaderField: "X-Izmir-Token")
-        }
+        if ring == nil, let token { req.setValue(token, forHTTPHeaderField: "X-Izmir-Token") }
         if let ring {
+            let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
+            let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
             // A post-quantum pairing signs the izmir/v2 string with both keys; Izmir refuses one signature alone.
             let text = ring.pq ? IzmirCrypto.pqRequestString(method, target, time, nonce, bytes)
                 : IzmirCrypto.requestString(method, target, time, nonce, bytes)
@@ -167,11 +161,9 @@ public final class IzmirApi: Sendable {
             }
         }
         let (code, headers, out) = try await http.send(req)
-        // Before pairing only a call with a token can be refused for its time. That answer is not signed: a
-        // false time in it only gets the next call refused, with the right time.
-        if ring == nil, tokenKey == nil { return (code, out) }
+        guard let ring else { return (code, out) }
         let signature = headers.first { $0.key.lowercased() == "x-izmir-signature" }?.value ?? ""
-        if let ring, let serverDsa = ring.serverDsa {
+        if let serverDsa = ring.serverDsa {
             // Post-quantum pairing: the answer must carry both of Izmir's signatures over the izmir/v2 string.
             let answer = IzmirCrypto.pqResponseString(nonce, code, out)
             let pqSignature = headers.first { $0.key.lowercased() == "x-izmir-signature-pq" }?.value ?? ""
@@ -180,7 +172,7 @@ public final class IzmirApi: Sendable {
                   PostQuantum.dsaOk(serverDsa, Data(answer.utf8), raw) else {
                 throw NetError("The answer did not carry both signatures of your Izmir (HTTP \(code)). Check the address.")
             }
-        } else if let ring {
+        } else {
             guard IzmirCrypto.ecdsaOk(ring.serverKey, IzmirCrypto.responseString(nonce, code, out), signature) else {
                 throw NetError("The answer was not signed by your Izmir (HTTP \(code)). Check the address.")
             }

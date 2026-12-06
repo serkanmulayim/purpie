@@ -295,23 +295,8 @@ public enum IzmirCrypto {
         "\(v)|pair|resp|\(appEpk)|\(serverEpk)"
     }
 
-    /// Key of the passphrase token on unsigned calls; it is never sent and does not reveal the passphrase.
-    public static func tokenKey(_ psk: Data) -> Data { hkdf(psk, info: "api-token") }
-
-    /// What a passphrase token covers: the same fields as a request signature; [path] is the path and query as sent.
-    public static func tokenString(_ method: String, _ path: String, _ time: String, _ nonce: String,
-                                   _ body: Data) -> String {
-        "\(v)|token|\(method.uppercased())|\(path)|\(time)|\(nonce)|\(bodyHash(body))"
-    }
-
-    /// The passphrase token of one unsigned call (X-Izmir-Token): HMAC-SHA256 with [key] over [tokenString].
-    /// Izmir checks it like a signed call: [time] (X-Izmir-Time) must be near its clock and [nonce] (X-Izmir-Nonce)
-    /// is accepted once, so a token read on the way cannot be used again.
-    public static func requestToken(_ key: Data, _ method: String, _ path: String, _ time: String, _ nonce: String,
-                                    _ body: Data) -> String {
-        let text = Data(tokenString(method, path, time, nonce, body).utf8)
-        return b64e(Data(HMAC<SHA256>.authenticationCode(for: text, using: SymmetricKey(data: key))))
-    }
+    /// The token sent with unsigned calls when Izmir has a passphrase (X-Izmir-Token); it does not reveal it.
+    public static func apiToken(_ psk: Data) -> String { b64e(hkdf(psk, info: "api-token")) }
 
     /// Key of the pairing request (only the server's static key can derive it too); [psk]: passphrase key or empty.
     public static func pairReqKey(_ es: Data, _ psk: Data = Data()) -> Data { hkdf(es + psk, info: "pair-req") }

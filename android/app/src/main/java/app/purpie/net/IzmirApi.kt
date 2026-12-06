@@ -104,7 +104,7 @@ class IzmirApi(
     private val keyring: Keyring? = null, // this phone's keys; null before pairing (calls are then unsigned)
     private val onKeysChanged: () -> Unit = {}, // persist the keyring after a rotation
     private val http: OkHttpClient = shared, // HTTP client (tests pass their own)
-    private val tokenKey: ByteArray? = null, // before pairing, when Izmir has a passphrase: makes each call's token
+    private val token: String? = null, // before pairing, when Izmir has a passphrase: the token derived from it
 ) {
     @Volatile
     var notifications = false // this Hermes has notifications through ntfy on (from the last profile list)
@@ -203,14 +203,10 @@ class IzmirApi(
         val url = (baseUrl + path).toHttpUrl()
         val builder = Request.Builder().url(url).method(method, body).header("X-Izmir-Protocol", PROTOCOL.toString())
         val nonce = IzmirCrypto.newNonce()
-        val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
-        val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
-        // Before pairing: a token that fits this request only, with the time and a nonce as a signed call has.
-        if (ring == null && tokenKey != null) {
-            builder.header("X-Izmir-Time", time).header("X-Izmir-Nonce", nonce)
-                .header("X-Izmir-Token", IzmirCrypto.requestToken(tokenKey, method, target, time, nonce, bytes))
-        }
+        if (ring == null && token != null) builder.header("X-Izmir-Token", token)
         if (ring != null) {
+            val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
+            val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
             // A post-quantum pairing signs the izmir/v2 string with both keys; Izmir refuses one signature alone.
             val text = if (ring.pq) IzmirCrypto.pqRequestString(method, target, time, nonce, bytes)
                 else IzmirCrypto.requestString(method, target, time, nonce, bytes)
@@ -220,14 +216,10 @@ class IzmirApi(
         }
         http.newCall(builder.build()).execute().use { resp ->
             val out = resp.body.bytes()
-            // Before pairing only a call with a token can be refused for its time. That answer is not signed: a
-            // false time in it only gets the next call refused, with the right time.
-            if (ring == null && tokenKey == null) return resp.code to out
+            if (ring == null) return resp.code to out
             val signature = resp.header("X-Izmir-Signature") ?: ""
-            val serverDsa = ring?.serverDsa
-            if (ring == null) {
-                // nothing to check: answers before pairing carry no signature
-            } else if (serverDsa != null) {
+            val serverDsa = ring.serverDsa
+            if (serverDsa != null) {
                 // Post-quantum pairing: the answer must carry both of Izmir's signatures over the izmir/v2 string.
                 val answer = IzmirCrypto.pqResponseString(nonce, resp.code, out)
                 val pqSignature = resp.header("X-Izmir-Signature-PQ") ?: ""
