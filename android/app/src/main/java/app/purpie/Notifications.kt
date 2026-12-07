@@ -11,7 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 /** Notification channels and builders: the background connection, replies, and approvals/questions. */
 object Notifications {
     const val CHANNEL_CONNECTION = "connection" // the permanent "connected" notification (Android requires it)
-    const val CHANNEL_REPLIES = "replies" // replies from Hermes
+    const val CHANNEL_REPLIES = "replies" // replies from the agent
     const val CHANNEL_CARDS = "cards" // approvals and questions waiting for an answer
     const val ONGOING_ID = 1 // id of the permanent notification
     const val EXTRA_SERVER = "purpie.server" // tap target: server id
@@ -25,16 +25,16 @@ object Notifications {
             NotificationChannel(CHANNEL_CONNECTION, "Background connection", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Shown while Purpie stays connected to receive notifications" },
             NotificationChannel(CHANNEL_REPLIES, "Replies", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Hermes replied" },
+                description = "The agent replied" },
             NotificationChannel(CHANNEL_CARDS, "Approvals and questions", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Hermes waits for your answer" },
+                description = "The agent waits for your answer" },
         ))
     }
 
     /** The permanent notification of the background connection. */
     fun ongoing(context: Context) = NotificationCompat.Builder(context, CHANNEL_CONNECTION)
         .setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle("Connected to Hermes")
+        .setContentTitle("Connected to the agent")
         .setContentText("Purpie receives replies and approvals in the background.")
         .setContentIntent(open(context, null, null, null))
         .setOngoing(true).setSilent(true)

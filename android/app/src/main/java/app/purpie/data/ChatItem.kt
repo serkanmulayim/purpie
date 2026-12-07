@@ -9,7 +9,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Per-reply numbers sent by the Izmir plugin (message type `metrics`). */
+/** Per-reply numbers sent by the agent plugin (message type `metrics`). */
 data class Metrics(
     val replyTo: String, // user message id this turn answers
     val turnSeconds: Double?, // time to respond
@@ -33,7 +33,7 @@ data class CardOption(
     val group: String = "", // heading it is listed under (a model's provider)
 )
 
-/** An approval or multiple-choice question from Hermes, answered with a tap. */
+/** An approval or multiple-choice question from the agent, answered with a tap. */
 data class Card(
     val kind: String, // "approval", "clarify", "choice" (a setting), "model" or "confirm" (a slash command)
     val options: List<CardOption>, // buttons
@@ -50,7 +50,7 @@ data class FileRef(
     val mime: String, // content type
     val size: Long, // bytes
     val caption: String, // text sent with it
-    val thumb: String?, // tiny base64url JPEG preview of an image (Hermes's images only)
+    val thumb: String?, // tiny base64url JPEG preview of an image (the agent's images only)
     val voice: Boolean, // a voice note
 )
 
@@ -58,8 +58,8 @@ data class FileRef(
 enum class Delivery(val label: String) {
     SENDING("🕓 Sending"), // not yet stored on the server (offline or in flight)
     SENT("✓ Sent"), // stored on the server
-    DELIVERED("✓✓ Delivered"), // handed to Hermes
-    FAILED("⚠ Not sent · tap to retry"); // the server refused it or Hermes could not take it
+    DELIVERED("✓✓ Delivered"), // handed to the agent
+    FAILED("⚠ Not sent · tap to retry"); // the server refused it or the agent could not take it
 
     companion object {
         /** State for a server status string. */
@@ -83,7 +83,7 @@ data class ChatItem(
     val delivery: Delivery = Delivery.SENT, // only meaningful for the user's messages
     val card: Card? = null, // set when type == card
     val file: FileRef? = null, // set when type == file
-    val spoken: Boolean = false, // the user's voice message as text (Izmir's type transcript; shown as text)
+    val spoken: Boolean = false, // the user's voice message as text (the server's type transcript; shown as text)
 )
 
 /** How long the user's own voice message shows "converting to text" before it counts as a plain recording. */
@@ -91,7 +91,7 @@ const val VOICE_CONVERT_MS = 60_000L
 
 /**
  * How many ms this message still shows "converting to text" at [nowMs]: only the user's own voice message that
- * Izmir has accepted, for [VOICE_CONVERT_MS] after it was sent. Hermes normally turns it into text (a message of
+ * the server has accepted, for [VOICE_CONVERT_MS] after it was sent. The agent normally turns it into text (a message of
  * type transcript with the same id) within moments; 0 = not converting, or no text came in time.
  */
 fun ChatItem.convertingLeftMs(nowMs: Long): Long {
@@ -112,7 +112,7 @@ fun chatItemOf(m: MessageOut): ChatItem {
     return when (m.type) {
         "text" -> ChatItem(m.id, m.conversationId, fromUser, "text", body.str("text") ?: "", m.created,
             delivery = delivery)
-        // The user's voice message once Hermes has turned it into text: shown like a text message of the user.
+        // The user's voice message once the agent has turned it into text: shown like a text message of the user.
         "transcript" -> ChatItem(m.id, m.conversationId, fromUser, "text", body.str("text") ?: "", m.created,
             delivery = delivery, spoken = true)
         "file" -> {

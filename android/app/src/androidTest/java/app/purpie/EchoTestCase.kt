@@ -37,7 +37,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Base of the UI tests that run the whole app against a real Izmir: the echo gateway (izmir repo:
+ * Base of the UI tests that run the whole app against a real the server: the echo gateway (sealish repo:
  * tools/echo_gateway.py) answers instead of a model. `android/scripts/e2e.sh` starts it and passes, as
  * instrumentation arguments, the pairing codes (pairing, comma-separated), the address (host, port) and how much
  * longer to wait on slow machines (scale). Without `pairing` the tests are skipped (a plain
@@ -82,7 +82,7 @@ abstract class EchoTestCase {
     /** Skip without a gateway; stand in for other apps' screens (file picker, viewers). */
     @Before
     fun setUpGateway() {
-        assumeTrue("Run through android/scripts/e2e.sh (needs the Izmir echo gateway).", arguments.getString("pairing") != null)
+        assumeTrue("Run through android/scripts/e2e.sh (needs Sealish's echo gateway).", arguments.getString("pairing") != null)
         Intents.init()
         // Whatever another app is asked to show (e.g. a file viewer) is recorded, not opened.
         Intents.intending(hasAction(Intent.ACTION_CHOOSER)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
@@ -181,7 +181,7 @@ abstract class EchoTestCase {
 
     // -- steps shared by the tests ------------------------------------------------
 
-    /** The pairing-text field of "Add a Hermes". */
+    /** The pairing-text field of "Add an agent". */
     val pairingField get() = hasText(PAIRING_FIELD) and hasSetTextAction()
 
     /** The message box of a chat. */
@@ -192,7 +192,7 @@ abstract class EchoTestCase {
 
     /** Pair by pasting the pairing text and typing the address, then wait for Home with the echo profile. */
     fun pairByHand() {
-        wait(pairingField, 30, "the first start shows Add a Hermes").performTextInput(nextCode())
+        wait(pairingField, 30, "the first start shows Add an agent").performTextInput(nextCode())
         typeAddress()
         tap("Pair")
         waitForHome()
@@ -242,7 +242,7 @@ abstract class EchoTestCase {
 
     companion object {
         const val CODES_PER_TEST = 3 // pairing codes reserved for each test (e2e.sh makes this many per test)
-        const val PAIRING_FIELD = "Pairing text (izmir1.…)" // label of the pairing-text field
+        const val PAIRING_FIELD = "Pairing text (ssmp1.…)" // label of the pairing-text field
         const val CONTROL_TAG = "PurpieE2E" // log tag e2e.sh watches for requests
     }
 }

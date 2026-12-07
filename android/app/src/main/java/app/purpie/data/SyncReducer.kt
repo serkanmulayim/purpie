@@ -2,7 +2,7 @@ package app.purpie.data
 
 import app.purpie.net.ConversationOut
 import app.purpie.net.Event
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import app.purpie.net.MessageOut
 import app.purpie.net.StatusChange
 
@@ -13,7 +13,7 @@ data class ConversationUi(
     val updated: Double, // epoch seconds of the last activity
 )
 
-/** The chat's last message from you, when Hermes has not finished a turn for it: no statistics name it (every
+/** The chat's last message from you, when the agent has not finished a turn for it: no statistics name it (every
  *  finished turn sends them). Slash commands are left out (they finish without statistics); null otherwise. */
 fun unansweredTurn(items: List<ChatItem>): ChatItem? {
     val mine = items.lastOrNull { it.fromUser } ?: return null
@@ -32,7 +32,7 @@ data class ServerChats(
     /** Conversations, most recent first. */
     fun conversationList(): List<ConversationUi> = conversations.values.sortedByDescending { it.updated }
 
-    /** Hermes's messages, files and cards in a conversation newer than its read marker or the profile's baseline
+    /** the agent's messages, files and cards in a conversation newer than its read marker or the profile's baseline
      *  ([seen]: conversation id → read up to, "" → baseline). */
     fun unread(conversationId: String, seen: Map<String, Double>): Int {
         val until = maxOf(seen[""] ?: 0.0, seen[conversationId] ?: 0.0)
@@ -44,7 +44,7 @@ data class ServerChats(
     /** Unread count of every conversation together. */
     fun unreadTotal(seen: Map<String, Double>): Int = conversations.keys.sumOf { unread(it, seen) }
 
-    /** Time of the newest message from Hermes in a conversation (0 if none). */
+    /** Time of the newest message from the agent in a conversation (0 if none). */
     fun newest(conversationId: String): Double =
         messages[conversationId].orEmpty().values.filter { !it.fromUser }.maxOfOrNull { it.order } ?: 0.0
 
@@ -82,18 +82,18 @@ data class ServerChats(
     fun apply(events: List<Event>): ServerChats = events.fold(this) { acc, e ->
         when (e.kind) {
             "message" -> {
-                val m = IzmirApi.json.decodeFromJsonElement(MessageOut.serializer(), e.data)
+                val m = SsmpApi.json.decodeFromJsonElement(MessageOut.serializer(), e.data)
                 val item = chatItemOf(m)
                 val old = acc.messages[m.conversationId]?.get(m.id)
                 acc.put(if (old?.delivery == Delivery.DELIVERED && item.delivery == Delivery.SENT)
                     item.copy(delivery = Delivery.DELIVERED) else item)
             }
             "status" -> {
-                val s = IzmirApi.json.decodeFromJsonElement(StatusChange.serializer(), e.data)
+                val s = SsmpApi.json.decodeFromJsonElement(StatusChange.serializer(), e.data)
                 acc.mark(s.conversationId, s.messageId, Delivery.of(s.status))
             }
             "conversation" -> {
-                val c = IzmirApi.json.decodeFromJsonElement(ConversationOut.serializer(), e.data)
+                val c = SsmpApi.json.decodeFromJsonElement(ConversationOut.serializer(), e.data)
                 acc.copy(conversations = acc.conversations + (c.id to ConversationUi(c.id, c.title, c.updated)))
             }
             "conversation_deleted" -> acc.remove(e.data["id"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "")

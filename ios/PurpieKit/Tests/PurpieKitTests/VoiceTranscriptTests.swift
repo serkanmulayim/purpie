@@ -10,12 +10,12 @@ private func recording(_ seq: Int64, _ id: String = "v1", created: Double = 100)
     Event(seq: seq, kind: "message", data: js(#"{"id":"\#(id)","conversation_id":"c1","sender":"user","type":"file","status":"delivered","created":\#(created),"body":{"file_id":"f-\#(id)","key":"k","name":"voice-\#(id).ogg","mime":"audio/ogg","size":2048,"caption":"","voice":true}}"#))
 }
 
-/// The same message once Hermes has turned it into text.
+/// The same message once the agent has turned it into text.
 private func transcript(_ seq: Int64, _ id: String = "v1", created: Double = 100) -> Event {
     Event(seq: seq, kind: "message", data: js(#"{"id":"\#(id)","conversation_id":"c1","sender":"user","type":"transcript","status":"delivered","created":\#(created),"body":{"text":"What is the weather?"}}"#))
 }
 
-/// The user's voice message: a recording first, then the text Hermes heard (Izmir's message type transcript).
+/// The user's voice message: a recording first, then the text the agent heard (the server's message type transcript).
 struct VoiceTranscriptTests {
     /// The transcript replaces the recording in place: same bubble, now the user's text, marked as spoken.
     @Test func transcriptReplacesTheRecording() {
@@ -51,13 +51,13 @@ struct VoiceTranscriptTests {
         #expect(mine.convertingLeft(now: 140) == 20)
         #expect(mine.convertingLeft(now: 160) == 0) // no text came: a plain recording again
         #expect(mine.convertingLeft(now: 90) == voiceConvertSeconds) // a clock a little behind: never more than a minute
-        // Not while it is still being sent, not Hermes's voice notes, not other files, not text.
+        // Not while it is still being sent, not the agent's voice notes, not other files, not text.
         let voice = FileRef(fileId: "", key: "", name: "voice.ogg", mime: "audio/ogg", size: 1, caption: "", thumb: nil, voice: true)
         let sending = ChatItem(id: "s1", conversationId: "c1", fromUser: true, type: "file", text: "", order: sendingOrder,
                                delivery: .sending, file: voice)
         #expect(sending.convertingLeft(now: 100) == 0)
-        let fromHermes = ChatItem(id: "h1", conversationId: "c1", fromUser: false, type: "file", text: "", order: 100, file: mine.file)
-        #expect(fromHermes.convertingLeft(now: 100) == 0)
+        let fromAgent = ChatItem(id: "h1", conversationId: "c1", fromUser: false, type: "file", text: "", order: 100, file: mine.file)
+        #expect(fromAgent.convertingLeft(now: 100) == 0)
         let document = FileRef(fileId: "f", key: "k", name: "a.pdf", mime: "application/pdf", size: 1, caption: "", thumb: nil, voice: false)
         #expect(ChatItem(id: "d1", conversationId: "c1", fromUser: true, type: "file", text: "", order: 100, file: document)
             .convertingLeft(now: 100) == 0)

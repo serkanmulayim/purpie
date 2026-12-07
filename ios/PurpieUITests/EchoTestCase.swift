@@ -1,6 +1,6 @@
 import XCTest
 
-/// Base of the UI tests that run the whole app against a real Izmir: the echo gateway (izmir repo:
+/// Base of the UI tests that run the whole app against a real the server: the echo gateway (sealish repo:
 /// tools/echo_gateway.py) answers instead of a model. `ios/scripts/e2e.sh` starts it and passes, through TEST_RUNNER_
 /// variables, one pairing code per test (PAIRING, comma-separated), the address (HOST, PORT) and a screenshot folder
 /// (SHOTS). Without PAIRING the tests are skipped (a plain `xcodebuild test` has no gateway).
@@ -17,7 +17,7 @@ class EchoTestCase: XCTestCase {
     /// Skip without a gateway; otherwise stop at the first failure.
     override func setUpWithError() throws {
         continueAfterFailure = false
-        guard env["PAIRING"] != nil else { throw XCTSkip("Run through ios/scripts/e2e.sh (needs the Izmir echo gateway).") }
+        guard env["PAIRING"] != nil else { throw XCTSkip("Run through ios/scripts/e2e.sh (needs Sealish's echo gateway).") }
     }
 
     /// A screenshot of the end state, kept in the result bundle (also on failure).
@@ -133,13 +133,13 @@ class EchoTestCase: XCTestCase {
 
     /// Pair by pasting the pairing text and typing the address, then wait for Home with the echo profile.
     func pairByHand() {
-        let field = wait(app.textFields["Pairing text (izmir1.…)"], 15, "the first start shows Add a Hermes")
+        let field = wait(app.textFields["Pairing text (ssmp1.…)"], 15, "the first start shows Add an agent")
         field.tap()
         field.typeText(nextCode())
         let hostField = app.textFields["Host name or IP"]
         hostField.tap()
         hostField.typeText(host)
-        if port != "8790" { // the field starts at Izmir's default port
+        if port != "8790" { // the field starts at the server's default port
             let portField = app.textFields["Port"]
             portField.tap()
             portField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + port)

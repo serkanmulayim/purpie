@@ -9,6 +9,6 @@ class LockedNoticeTest {
     @Test
     fun showsNoContent() {
         assertEquals("Home" to "New message", LockedNotice.of("Home", card = false))
-        assertEquals("Home" to "Hermes is waiting for your answer", LockedNotice.of("Home", card = true))
+        assertEquals("Home" to "The agent is waiting for your answer", LockedNotice.of("Home", card = true))
     }
 }

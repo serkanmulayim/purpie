@@ -17,11 +17,11 @@ import java.security.MessageDigest
 
 /**
  * What must be refused: the "refused" cases of the shared vectors (changed, cut, moved or mixed-up data; the same
- * list runs in Izmir and on iOS), files at the sizes where the chunk count changes, and random values.
+ * list runs in the server and on iOS), files at the sizes where the chunk count changes, and random values.
  */
 class RefusedVectorsTest {
     private val v: JsonObject = Json.parseToJsonElement(
-        javaClass.classLoader!!.getResource("izmir-vectors.json")!!.readText()).jsonObject // all vectors
+        javaClass.classLoader!!.getResource("ssmp-vectors.json")!!.readText()).jsonObject // all vectors
     private val refused = v["refused"]!!.jsonObject // the cases that must be refused, by kind
 
     /** A string field of a vector. */
@@ -53,7 +53,7 @@ class RefusedVectorsTest {
     fun changedBlobs() {
         assertTrue(cases("unseal").isNotEmpty())
         cases("unseal").forEach { c ->
-            refuses("unseal", c) { IzmirCrypto.unseal(hex(c.s("key")), hex(c.s("blob")), c.s("aad")) }
+            refuses("unseal", c) { SsmpCrypto.unseal(hex(c.s("key")), hex(c.s("blob")), c.s("aad")) }
         }
     }
 
@@ -64,8 +64,8 @@ class RefusedVectorsTest {
         cases("envelope").forEach { c ->
             val keks = c["keks"]!!.jsonObject.mapValues { hex(it.value.jsonPrimitive.content) }
             refuses("envelope", c) {
-                IzmirCrypto.openEnvelope(c["envelope"]!!.jsonObject, keks::get) {
-                    IzmirCrypto.msgAad(c.s("conversation_id"), c.s("message_id"), c.s("sender"), c.s("type"), it)
+                SsmpCrypto.openEnvelope(c["envelope"]!!.jsonObject, keks::get) {
+                    SsmpCrypto.msgAad(c.s("conversation_id"), c.s("message_id"), c.s("sender"), c.s("type"), it)
                 }
             }
         }
@@ -74,17 +74,17 @@ class RefusedVectorsTest {
     /** A file whose chunks are swapped, repeated, changed, cut or of another file does not open. */
     @Test
     fun changedFiles() {
-        val base = IzmirCrypto.b64d(v["file"]!!.jsonObject.s("blob"))
+        val base = SsmpCrypto.b64d(v["file"]!!.jsonObject.s("blob"))
         assertTrue(cases("file").isNotEmpty())
         cases("file").forEach { c ->
             // The blob is given whole, or as byte ranges of the "file" vector's blob with one bit changed.
-            val blob = c["blob"]?.let { IzmirCrypto.b64d(it.jsonPrimitive.content) } ?: run {
+            val blob = c["blob"]?.let { SsmpCrypto.b64d(it.jsonPrimitive.content) } ?: run {
                 val parts = c["parts"]!!.jsonArray.map { p -> base.copyOfRange(p.jsonArray[0].jsonPrimitive.int, p.jsonArray[1].jsonPrimitive.int) }
                 val joined = parts.fold(ByteArray(0)) { all, part -> all + part }
                 c["flip"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.int?.let { at -> joined[at] = (joined[at].toInt() xor 1).toByte() }
                 joined
             }
-            refuses("file", c) { IzmirCrypto.unsealFile(hex(c.s("key")), c.s("file_id"), blob) }
+            refuses("file", c) { SsmpCrypto.unsealFile(hex(c.s("key")), c.s("file_id"), blob) }
         }
     }
 
@@ -92,10 +92,10 @@ class RefusedVectorsTest {
     @Test
     fun damagedPairingTexts() {
         assertTrue(cases("pairing_text").isNotEmpty())
-        cases("pairing_text").forEach { c -> refuses("pairing text", c) { IzmirCrypto.parsePairing(c.s("text")) } }
+        cases("pairing_text").forEach { c -> refuses("pairing text", c) { SsmpCrypto.parsePairing(c.s("text")) } }
     }
 
-    /** Files at the sizes where the chunk count changes seal to Izmir's bytes (fixed IVs) and open again. */
+    /** Files at the sizes where the chunk count changes seal to the server's bytes (fixed IVs) and open again. */
     @Test
     fun fileSizes() {
         v["file_sizes"]!!.jsonArray.map { it.jsonObject }.forEach { c ->
@@ -104,14 +104,14 @@ class RefusedVectorsTest {
             assertEquals(c.s("name"), c.s("plain_sha256"), sha256(plain))
             val ivs = c["ivs"]!!.jsonArray.map { hex(it.jsonPrimitive.content) }
             val blob = ivs.indices.fold(ByteArray(0)) { all, i ->
-                val part = plain.copyOfRange(i * IzmirCrypto.CHUNK_BYTES, minOf(plain.size, (i + 1) * IzmirCrypto.CHUNK_BYTES))
-                all + IzmirCrypto.seal(key, part, IzmirCrypto.chunkAad(c.s("file_id"), i, i == ivs.size - 1), ivs[i])
+                val part = plain.copyOfRange(i * SsmpCrypto.CHUNK_BYTES, minOf(plain.size, (i + 1) * SsmpCrypto.CHUNK_BYTES))
+                all + SsmpCrypto.seal(key, part, SsmpCrypto.chunkAad(c.s("file_id"), i, i == ivs.size - 1), ivs[i])
             }
             assertEquals(c.s("name"), c.s("blob_sha256"), sha256(blob))
-            assertArrayEquals(c.s("name"), plain, IzmirCrypto.unsealFile(key, c.s("file_id"), blob))
-            val own = IzmirCrypto.sealFile(key, c.s("file_id"), plain) // random IVs: the size is what can be compared
+            assertArrayEquals(c.s("name"), plain, SsmpCrypto.unsealFile(key, c.s("file_id"), blob))
+            val own = SsmpCrypto.sealFile(key, c.s("file_id"), plain) // random IVs: the size is what can be compared
             assertEquals(c.s("name"), c.s("blob_size").toInt(), own.size)
-            assertArrayEquals(c.s("name"), plain, IzmirCrypto.unsealFile(key, c.s("file_id"), own))
+            assertArrayEquals(c.s("name"), plain, SsmpCrypto.unsealFile(key, c.s("file_id"), own))
         }
     }
 
@@ -119,12 +119,12 @@ class RefusedVectorsTest {
     @Test
     fun randomValuesAreNew() {
         val key = hex(v["aes_gcm"]!!.jsonObject.s("key"))
-        val one = IzmirCrypto.seal(key, "same".toByteArray(), "aad")
-        val two = IzmirCrypto.seal(key, "same".toByteArray(), "aad")
+        val one = SsmpCrypto.seal(key, "same".toByteArray(), "aad")
+        val two = SsmpCrypto.seal(key, "same".toByteArray(), "aad")
         assertFalse(one.contentEquals(two))
-        assertFalse(one.copyOf(IzmirCrypto.IV_BYTES).contentEquals(two.copyOf(IzmirCrypto.IV_BYTES)))
-        assertEquals("same", String(IzmirCrypto.unseal(key, two, "aad")))
-        assertFalse(IzmirCrypto.newKey().contentEquals(IzmirCrypto.newKey()))
-        assertTrue(IzmirCrypto.newNonce() != IzmirCrypto.newNonce())
+        assertFalse(one.copyOf(SsmpCrypto.IV_BYTES).contentEquals(two.copyOf(SsmpCrypto.IV_BYTES)))
+        assertEquals("same", String(SsmpCrypto.unseal(key, two, "aad")))
+        assertFalse(SsmpCrypto.newKey().contentEquals(SsmpCrypto.newKey()))
+        assertTrue(SsmpCrypto.newNonce() != SsmpCrypto.newNonce())
     }
 }

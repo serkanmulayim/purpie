@@ -1,9 +1,9 @@
-"""Print new pairing texts (one per line) for the running Izmir echo gateway in HERMES_HOME.
+"""Print new pairing texts (one per line) for the running Sealish echo gateway in HERMES_HOME.
 
-With ``--address host:port`` the codes carry that address (as after `hermes izmir setup --app-address`), so a scanned
+With ``--address host:port`` the codes carry that address (as after `hermes sealish setup --app-address`), so a scanned
 code pairs at once.
 
-Loads the Izmir plugin with Hermes's own loader, like izmir/tools/echo_gateway.py, and runs `izmir pair` once per
+Loads the Sealish plugin with Hermes's own loader, like sealish/tools/echo_gateway.py, and runs `sealish pair` once per
 code. The gateway accepts them because codes are kept in the shared deployment database. Run it with the Python and
 PYTHONPATH of a hermes-agent checkout:
 
@@ -27,10 +27,10 @@ def main() -> None:
         address = args_in[i + 1]
         del args_in[i:i + 2]
     count = int(args_in[0]) if args_in else 1
-    os.environ.setdefault("IZMIR_ENABLED", "true")
+    os.environ.setdefault("SEALISH_ENABLED", "true")
     from hermes_cli.plugins import discover_plugins, get_plugin_manager
     discover_plugins(force=True)
-    pair = get_plugin_manager()._cli_commands["izmir"]["handler_fn"]
+    pair = get_plugin_manager()._cli_commands["sealish"]["handler_fn"]
     if address:
         # The plugin's store module, whatever name the loader gave the package.
         store = next(m for m in list(sys.modules.values())
@@ -38,7 +38,7 @@ def main() -> None:
         shared = store.load_shared_config() or {}
         host, port = address.rsplit(":", 1)
         store.save_shared_config(shared.get("host", host), int(shared.get("port", port)), app_address=address)
-    args = type("Args", (), {"izmir_cmd": "pair"})()
+    args = type("Args", (), {"sealish_cmd": "pair"})()
     store = next(m for m in list(sys.modules.values()) if hasattr(m, "devices_store") and hasattr(m, "Store"))
     db = store.devices_store()
     made: list[tuple] = []  # the rows of the codes made so far
@@ -46,11 +46,11 @@ def main() -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             pair(args)
-        found = re.search(r"izmir1\.[A-Za-z0-9_-]+", out.getvalue())
+        found = re.search(r"ssmp1\.[A-Za-z0-9_-]+", out.getvalue())
         if not found:
-            sys.exit("no pairing text in the output of `izmir pair`")
+            sys.exit("no pairing text in the output of `sealish pair`")
         print(found.group(0), flush=True)
-        # Test codes only: Izmir ends the earlier codes when it makes a new one, so they are put back each time.
+        # Test codes only: Sealish ends the earlier codes when it makes a new one, so they are put back each time.
         with db._lock:
             db._db.executemany("INSERT OR IGNORE INTO pair_codes (code_hash, expires, attempts) VALUES (?, ?, ?)", made)
             db._db.commit()

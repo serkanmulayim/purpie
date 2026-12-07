@@ -13,9 +13,9 @@ public enum NotifyText {
     /// Shown in place of a reply's text while the app lock is on.
     public static let hiddenReply = "New message"
     /// Shown in place of an approval's or question's text while the app lock is on.
-    public static let hiddenCard = "Hermes is waiting for your answer"
+    public static let hiddenCard = "The agent is waiting for your answer"
 
-    /// The notification for an opened wire message from Hermes, or nil when it does not notify (the user's own
+    /// The notification for an opened wire message from the agent, or nil when it does not notify (the user's own
     /// messages, statistics, pickers, closed cards, or a kind switched off in Settings). [locked]: the app lock is
     /// on, so the notification shows neither the message nor the chat's name (the lock screen would show both).
     public static func content(_ m: JSON, profileName: String, titles: [String: String], prefs: NotifyPrefs,

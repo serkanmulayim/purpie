@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Whether Hermes finished a turn for your last message (its statistics name the message). */
+/** Whether the agent finished a turn for your last message (its statistics name the message). */
 class UnansweredTest {
     /** One chat item. */
     private fun item(id: String, fromUser: Boolean, text: String, at: Double, delivery: Delivery = Delivery.DELIVERED,
@@ -14,7 +14,7 @@ class UnansweredTest {
                 contextLength = null, outputTokens = 0, reasoningTokens = 0, inputTokens = 0, cacheReadTokens = 0,
                 apiCalls = 1, model = "m") })
 
-    /** A status text from Hermes is not an answer; the turn's statistics are. */
+    /** A status text from the agent is not an answer; the turn's statistics are. */
     @Test
     fun aTurnIsAnsweredOnlyWhenItsStatisticsArrive() {
         val asked = listOf(item("u1", true, "hello", 1.0), item("a1", false, "Operation interrupted: retrying", 2.0))

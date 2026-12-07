@@ -3,10 +3,10 @@ import XCTest
 /// The app's main flows against the echo gateway, one per test, each from a fresh start.
 final class EchoFlowTests: EchoTestCase {
     /// Pairing by hand: the pairing text and the address typed in, then Home shows the profile; the connection test
-    /// reports the pinned Izmir.
+    /// reports the pinned the server.
     func testPairByHand() {
         launchFresh()
-        wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        wait(app.textFields["Pairing text (ssmp1.…)"], 15)
         snap("add-hermes")
         pairByHand()
         snap("home")
@@ -23,7 +23,7 @@ final class EchoFlowTests: EchoTestCase {
         snap("home")
     }
 
-    /// A message goes Sending → Delivered, Hermes types, the Markdown reply arrives, and its statistics open.
+    /// A message goes Sending → Delivered, the agent types, the Markdown reply arrives, and its statistics open.
     func testChatReplyAndStatistics() {
         launchFresh()
         pairByHand()
@@ -42,7 +42,7 @@ final class EchoFlowTests: EchoTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// An approval card arrives, a tap answers it, and Hermes gets the answer.
+    /// An approval card arrives, a tap answers it, and the agent gets the answer.
     func testApprovalCard() {
         launchFresh()
         pairByHand()
@@ -55,7 +55,7 @@ final class EchoFlowTests: EchoTestCase {
         snap("answered")
     }
 
-    /// A multiple-choice question: a tap on an option is what Hermes receives.
+    /// A multiple-choice question: a tap on an option is what the agent receives.
     func testChoiceCard() {
         launchFresh()
         pairByHand()
@@ -87,7 +87,7 @@ final class EchoFlowTests: EchoTestCase {
         snap("opened")
     }
 
-    /// Slash commands: typing "/" lists Hermes's commands; a picked one is completed in the box.
+    /// Slash commands: typing "/" lists the agent's commands; a picked one is completed in the box.
     func testSlashCommands() {
         launchFresh()
         pairByHand()
@@ -147,7 +147,7 @@ final class EchoFlowTests: EchoTestCase {
         snap("deleted")
     }
 
-    /// A profile can be renamed from Home (long-press): the name is saved on the Hermes machine without the spaces
+    /// A profile can be renamed from Home (long-press): the name is saved on the agent's machine without the spaces
     /// around it, Home shows it at once and after a restart of the app, and a blank name is not saved.
     func testRenameProfile() {
         launchFresh()
@@ -212,9 +212,9 @@ final class EchoFlowTests: EchoTestCase {
         snap("light-after-restart")
     }
 
-    /// Settings: the switch "Notify through ntfy" asks Izmir for this device's own topic (the echo gateway has the
+    /// Settings: the switch "Notify through ntfy" asks the server for this device's own topic (the echo gateway has the
     /// notifications on without an ntfy program, see e2e.sh). Server and topic can be copied, the test says why
-    /// nothing was sent, the topic is the same after a restart, and turning the switch off makes Izmir forget it:
+    /// nothing was sent, the topic is the same after a restart, and turning the switch off makes the server forget it:
     /// on again gives a new topic. There is no "Open in ntfy" on iOS.
     func testNtfySettings() {
         launchFresh()
@@ -223,7 +223,7 @@ final class EchoFlowTests: EchoTestCase {
         flipNtfySwitch()
         waitForText("Server: https://purpie-e2e.example.ts.net:8443")
         let topic = ntfyTopic()
-        XCTAssertNotNil(topic.range(of: "^izmir-[a-z0-9]{12}$", options: .regularExpression), "not a topic Izmir makes: \(topic)")
+        XCTAssertNotNil(topic.range(of: "^sealish-[a-z0-9]{12}$", options: .regularExpression), "not a topic the agent makes: \(topic)")
         XCTAssertFalse(app.buttons["Open in ntfy"].exists)
         snap("ntfy")
         let copy = app.buttons["Copy topic"]
@@ -233,16 +233,16 @@ final class EchoFlowTests: EchoTestCase {
         let test = app.buttons["Send a test notification"]
         for _ in 0..<4 where !test.isHittable { app.swipeUp() }
         test.tap()
-        waitForText("Not sent: no ntfy program at") // Izmir's own reason reaches the person
+        waitForText("Not sent: no ntfy program at") // the server's own reason reaches the person
         relaunch()
         waitForHome()
         app.buttons["settings"].tap()
         waitForText("Topic: \(topic)") // still on, and the same topic
-        flipNtfySwitch() // off: the details go away and Izmir forgets the topic
-        let shown = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: izmir-")).firstMatch
+        flipNtfySwitch() // off: the details go away and the server forgets the topic
+        let shown = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: sealish-")).firstMatch
         XCTAssertTrue(shown.waitForNonExistence(timeout: 10 * scale), "the topic is still shown")
         flipNtfySwitch()
-        XCTAssertNotEqual(ntfyTopic(), topic, "Izmir kept the topic of a device that turned its notifications off")
+        XCTAssertNotEqual(ntfyTopic(), topic, "The agent kept the topic of a device that turned its notifications off")
     }
 
     /// A tap on an ntfy notification (the link purpie://open) brings the paired app to the front, on Home.
@@ -308,11 +308,11 @@ final class EchoFlowTests: EchoTestCase {
 
     /// This device's ntfy topic as Settings shows it now.
     private func ntfyTopic() -> String {
-        let text = wait(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: izmir-")).firstMatch)
+        let text = wait(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Topic: sealish-")).firstMatch)
         return String(text.label.dropFirst("Topic: ".count))
     }
 
-    /// Hermes restarts: the chat says it is not reachable while it is down, then "Back online" (a new boot id).
+    /// the agent restarts: the chat says it is not reachable while it is down, then "Back online" (a new boot id).
     func testRestartShowsStatusLines() {
         launchFresh()
         pairByHand()
@@ -326,19 +326,19 @@ final class EchoFlowTests: EchoTestCase {
         waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'after the restart'")), atLeast: 2, 30)
     }
 
-    /// Forgetting the Hermes removes it and its chats; the app is back at Add a Hermes.
-    func testForgetHermes() {
+    /// Forgetting the agent removes it and its chats; the app is back at Add an agent.
+    func testForgetAgent() {
         launchFresh()
         pairByHand()
         app.buttons["settings"].tap()
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
-        wait(app.buttons["Forget this Hermes"]).tap()
+        wait(app.buttons["Forget this agent"]).tap()
         wait(app.alerts.buttons["Forget"], 5).tap()
-        wait(app.textFields["Pairing text (izmir1.…)"], 10, "back at Add a Hermes")
+        wait(app.textFields["Pairing text (ssmp1.…)"], 10, "back at Add an agent")
         snap("forgotten")
     }
 
-    /// Post-quantum pairing (iOS 26 or newer; Izmir always offers it): the pairing screen says so, a chat works,
+    /// Post-quantum pairing (iOS 26 or newer; the server always offers it): the pairing screen says so, a chat works,
     /// and after a restart of the app (the stored keys are read back) Settings shows the mode.
     func testPostQuantumPairing() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Post-quantum pairing needs iOS 26 or newer.") }
@@ -395,12 +395,12 @@ final class EchoFlowTests: EchoTestCase {
         waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)), atLeast: 2)
         app.buttons["back"].firstMatch.tap()
         app.buttons["back"].firstMatch.tap()
-        // Settings shows the same notice; its button opens the pair-again screen of that Hermes.
+        // Settings shows the same notice; its button opens the pair-again screen of that agent.
         wait(app.buttons["settings"]).tap()
         XCTAssertEqual(wait(app.staticTexts["pq-notice"]).label, notice.label)
         snap("pq-notice-settings")
         app.buttons["pq-notice-pair"].tap()
-        wait(app.textFields["Pairing text (izmir1.…)"], 15, "Pair again opens the pairing screen")
+        wait(app.textFields["Pairing text (ssmp1.…)"], 15, "Pair again opens the pairing screen")
         app.buttons["back"].firstMatch.tap() // leaving the pairing screen leads to Home
         waitForHome()
         // Closed: gone on Home and in Settings, and still gone after a restart of the app.
@@ -417,9 +417,9 @@ final class EchoFlowTests: EchoTestCase {
         app.buttons["settings"].tap()
         XCTAssertFalse(app.staticTexts["pq-notice"].exists)
         wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch).tap()
-        waitForText("This device and this Hermes support PQC: tap Pair again to use it.")
+        waitForText("This device and this agent support PQC: tap Pair again to use it.")
         wait(app.buttons["Pair again"]).tap()
-        let field = wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        let field = wait(app.textFields["Pairing text (ssmp1.…)"], 15)
         field.tap()
         field.typeText(nextCode())
         waitForText("Pairs with post-quantum cryptography (PQC).")
@@ -436,7 +436,7 @@ final class EchoFlowTests: EchoTestCase {
     /// that this device pairs without PQC. Ends on Home.
     private func pairAsOlderSystem(snapNote: Bool = false) {
         launchFresh(["PURPIE_UITEST_OLD_SYSTEM": "1"])
-        let field = wait(app.textFields["Pairing text (izmir1.…)"], 15)
+        let field = wait(app.textFields["Pairing text (ssmp1.…)"], 15)
         field.tap()
         field.typeText(nextCode())
         waitForText("Pairs without post-quantum cryptography (PQC): this device uses P-256")

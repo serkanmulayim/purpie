@@ -26,32 +26,32 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 
 /**
- * The two kinds of HTTPS client: pinned to Izmir's own certificate, or, for a Hermes paired through an HTTPS proxy
+ * The two kinds of HTTPS client: pinned to the server's own certificate, or, for an agent paired through an HTTPS proxy
  * (e.g. Cloudflare Tunnel), the system's check against public certificate authorities and the host name.
  */
 class HttpsClientTest {
     private val pin = ByteArray(32) { 7 } // some pin
     private val selfSigned = CertificateFactory.getInstance("X.509").generateCertificate(
-        javaClass.classLoader!!.getResourceAsStream("izmir-test-cert.pem")) as X509Certificate // an Izmir-like certificate
+        javaClass.classLoader!!.getResourceAsStream("ssmp-test-cert.pem")) as X509Certificate // an agent-like certificate
 
-    /** A direct Hermes gets the pinned client; a Hermes behind a proxy gets the system's check, with no pin in it. */
+    /** A direct the agent gets the pinned client; an agent behind a proxy gets the system's check, with no pin in it. */
     @Test
     fun theClientFollowsTheProxyMark() {
-        val direct = IzmirApi.client(pin, proxy = false, readTimeoutSeconds = 20)
+        val direct = SsmpApi.client(pin, proxy = false, readTimeoutSeconds = 20)
         assertTrue(direct.x509TrustManager is PinnedTrust)
         assertEquals(20_000, direct.readTimeoutMillis)
-        val proxied = IzmirApi.client(pin, proxy = true, readTimeoutSeconds = 20)
+        val proxied = SsmpApi.client(pin, proxy = true, readTimeoutSeconds = 20)
         assertFalse(proxied.x509TrustManager is PinnedTrust)
-        assertSame(IzmirApi.shared.x509TrustManager, proxied.x509TrustManager) // the system's certificate authorities
-        assertSame(IzmirApi.shared.hostnameVerifier, proxied.hostnameVerifier) // and its host name check
+        assertSame(SsmpApi.shared.x509TrustManager, proxied.x509TrustManager) // the system's certificate authorities
+        assertSame(SsmpApi.shared.hostnameVerifier, proxied.hostnameVerifier) // and its host name check
         assertTrue(proxied.x509TrustManager!!.acceptedIssuers.isNotEmpty())
         assertEquals(20_000, proxied.readTimeoutMillis)
     }
 
-    /** The proxy client refuses a certificate that no public authority signed, such as Izmir's own. */
+    /** The proxy client refuses a certificate that no public authority signed, such as the server's own. */
     @Test
     fun theProxyClientRefusesASelfSignedCertificate() {
-        val trust = IzmirApi.publiclyTrusted().x509TrustManager!!
+        val trust = SsmpApi.publiclyTrusted().x509TrustManager!!
         assertThrows(CertificateException::class.java) { trust.checkServerTrusted(arrayOf(selfSigned), "ECDHE_ECDSA") }
     }
 
@@ -62,10 +62,10 @@ class HttpsClientTest {
     @Test
     fun handshakes() {
         // Made with the JDK's keytool at test time: no private key is kept in the repository.
-        val store = File.createTempFile("izmir-test", ".p12").also { it.delete() }
+        val store = File.createTempFile("sealish-test", ".p12").also { it.delete() }
         val keytool = File(System.getProperty("java.home"), "bin/keytool").path
-        val made = ProcessBuilder(keytool, "-genkeypair", "-alias", "izmir", "-keyalg", "EC", "-groupname", "secp256r1",
-            "-dname", "CN=izmir", "-validity", "2", "-keystore", store.path, "-storetype", "PKCS12",
+        val made = ProcessBuilder(keytool, "-genkeypair", "-alias", "server", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=sealish", "-validity", "2", "-keystore", store.path, "-storetype", "PKCS12",
             "-storepass", "changeit", "-keypass", "changeit").redirectErrorStream(true).start()
         made.inputStream.readBytes()
         assertEquals(0, made.waitFor())
@@ -74,7 +74,7 @@ class HttpsClientTest {
         val factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
             .apply { init(keys, "changeit".toCharArray()) }
         val context = SSLContext.getInstance("TLS").apply { init(factory.keyManagers, null, null) }
-        val certificatePin = MessageDigest.getInstance("SHA-256").digest(keys.getCertificate("izmir").encoded)
+        val certificatePin = MessageDigest.getInstance("SHA-256").digest(keys.getCertificate("server").encoded)
         val server = MockWebServer()
         server.useHttps(context.socketFactory)
         server.start()
@@ -83,35 +83,35 @@ class HttpsClientTest {
                 server.enqueue(MockResponse.Builder().code(200).body("ok").build())
                 return client.newCall(Request.Builder().url(server.url("/v1/health")).build()).execute().use { it.code }
             }
-            assertEquals(200, get(IzmirApi.client(certificatePin, proxy = false)))
-            assertThrows(IOException::class.java) { get(IzmirApi.client(pin, proxy = false)) } // another certificate
-            assertThrows(IOException::class.java) { get(IzmirApi.client(certificatePin, proxy = true)) } // the pin does not count
-            assertThrows(IOException::class.java) { get(IzmirApi.publiclyTrusted()) }
+            assertEquals(200, get(SsmpApi.client(certificatePin, proxy = false)))
+            assertThrows(IOException::class.java) { get(SsmpApi.client(pin, proxy = false)) } // another certificate
+            assertThrows(IOException::class.java) { get(SsmpApi.client(certificatePin, proxy = true)) } // the pin does not count
+            assertThrows(IOException::class.java) { get(SsmpApi.publiclyTrusted()) }
         } finally {
             server.close()
         }
     }
 
-    /** The mark is saved with the Hermes; a Hermes saved before the mark existed is a pinned one. */
+    /** The mark is saved with the agent; an agent saved before the mark existed is a pinned one. */
     @Test
-    fun theMarkIsSavedPerHermes() {
+    fun theMarkIsSavedPerAgent() {
         val json = Json { ignoreUnknownKeys = true }
         val before = """{"id":"s1","name":"Home","url":"https://h:8790","deviceId":"d1","sealedKeys":"x","tlsPin":"p"}"""
         val loaded = json.decodeFromString(SavedServer.serializer(), before)
         assertFalse(loaded.tlsProxy)
-        val proxied = loaded.copy(url = "https://izmir.example.com:443", tlsProxy = true)
+        val proxied = loaded.copy(url = "https://ssmp.example.com:443", tlsProxy = true)
         val again = json.decodeFromString(SavedServer.serializer(), json.encodeToString(SavedServer.serializer(), proxied))
         assertTrue(again.tlsProxy)
         assertEquals(proxied, again)
     }
 
-    /** Settings says which certificate check a Hermes uses. */
+    /** Settings says which certificate check an agent uses. */
     @Test
     fun settingsLine() {
         val direct = ServerUi("s1", "Home", "https://h:8790")
         assertEquals(HTTPS_PINNED, direct.httpsLine())
         assertEquals(HTTPS_PROXY, direct.copy(tlsProxy = true).httpsLine())
-        assertTrue(HTTPS_PINNED.contains("only Izmir's own certificate"))
-        assertTrue(HTTPS_PROXY.contains("public certificate authorities") && HTTPS_PROXY.contains("encrypted between this phone and Izmir"))
+        assertTrue(HTTPS_PINNED.contains("only the agent's own certificate"))
+        assertTrue(HTTPS_PROXY.contains("public certificate authorities") && HTTPS_PROXY.contains("encrypted between this phone and the agent"))
     }
 }

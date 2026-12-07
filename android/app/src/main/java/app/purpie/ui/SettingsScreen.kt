@@ -1,6 +1,6 @@
 package app.purpie.ui
 
-import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.SsmpCrypto
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -90,7 +90,7 @@ private fun Note(text: String) {
 @Composable
 private fun AddressFields(host: String, port: String, onHost: (String) -> Unit, onPort: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(host, onHost, label = { Text("Host name or IP") }, placeholder = { Text("my-hermes") },
+        OutlinedTextField(host, onHost, label = { Text("Host name or IP") }, placeholder = { Text("my-agent") },
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f))
         OutlinedTextField(port, { onPort(it.filter(Char::isDigit).take(5)) }, label = { Text("Port") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(110.dp))
@@ -105,7 +105,7 @@ private fun TestResult(state: UiState) {
     }
 }
 
-/** Pair a Hermes: scan the QR from `hermes izmir pair` (or paste its text); the address is usually inside. */
+/** Pair an agent: scan the QR from `hermes sealish pair` (or paste its text); the address is usually inside. */
 @Composable
 fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -114,36 +114,35 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
     var host by remember { mutableStateOf("") } // optional address override
     var port by remember { mutableStateOf(Address.DEFAULT_PORT.toString()) }
     var name by remember { mutableStateOf(repairing?.name ?: "") }
-    var passphrase by remember { mutableStateOf("") } // only when the Hermes has a pairing passphrase
-    val parsed = remember(pairing) { runCatching { IzmirCrypto.parsePairing(pairing) } } // what the code says
-    Page(if (repairing != null) "Pair ${repairing.name} again" else "Add a Hermes", state, onBack = if (state.servers.isEmpty()) null else ({ vm.back() })) {
-        Section("1 · On the Hermes machine")
-        Note("Install Izmir, enable it for each profile you want, then show a pairing QR. One QR pairs this phone " +
-            "with every Izmir profile of that Hermes.")
-        Text("hermes plugins install serkanmulayim/izmir\nhermes izmir setup\n" +
-            "hermes gateway restart\nhermes izmir pair",
+    var passphrase by remember { mutableStateOf("") } // only when the agent has a pairing passphrase
+    val parsed = remember(pairing) { runCatching { SsmpCrypto.parsePairing(pairing) } } // what the code says
+    Page(if (repairing != null) "Pair ${repairing.name} again" else "Add an agent", state, onBack = if (state.servers.isEmpty()) null else ({ vm.back() })) {
+        Section("1 · On the agent's machine")
+        Note("Set up the agent, then show a pairing QR. One QR pairs this phone with every profile of that agent.")
+        Text("Hermes (Sealish plugin):\nhermes plugins install serkanmulayim/sealish\nhermes sealish setup\n" +
+            "hermes gateway restart\nhermes sealish pair\n\nSealwing:\nsealwing setup\nsealwing run\nsealwing pair",
             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Section("2 · Name in this app (optional)")
         OutlinedTextField(name, { name = it }, label = { Text("e.g. Home (default: the address)") },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
-        Section("3 · Passphrase (only if your Hermes has one)")
+        Section("3 · Passphrase (only if your agent has one)")
         OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Pairing passphrase") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         Section("4 · Scan the QR code")
-        Note("Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: the phone " +
+        Note("Point the camera at the pairing QR. The address, code and keys are inside: the phone " +
             "pairs as soon as the scan succeeds.")
         // What a scan leads to: pair at once when the code has everything, otherwise say what is missing.
         val onScanned = { text: String ->
             pairing = text
-            val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
+            val scanned = runCatching { SsmpCrypto.parsePairing(text) }.getOrNull()
             when {
-                scanned == null -> vm.showError("This QR is not a Izmir pairing code.")
+                scanned == null -> vm.showError("This QR is not an SSMP pairing code.")
                 scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 5.")
                 scanned.salt != null && passphrase.isBlank() ->
-                    vm.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
+                    vm.showError("This agent has a pairing passphrase: enter it in section 3, then tap Pair.")
                 else -> vm.pair(text, "", port, name, repairId, passphrase) // everything else is in the QR
             }
         }
@@ -156,10 +155,10 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                 .addOnFailureListener { e -> vm.showError("QR scanner not available (${e.message}). Use section 5.") }
         }, enabled = !state.busy, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Scan QR code") }
         Section("5 · Or enter it by hand")
-        Note("Paste the text printed under the QR (izmir1.…). Leave the address empty: it is inside the code (for " +
-            "example your Hermes's Tailscale name). Fill it in only when the code has none, or when this phone reaches " +
-            "Hermes at another address, such as 127.0.0.1 through an SSH tunnel.")
-        OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (izmir1.…)") },
+        Note("Paste the text printed under the QR (ssmp1.…). Leave the address empty: it is inside the code (for " +
+            "example your agent's Tailscale name). Fill it in only when the code has none, or when this phone reaches " +
+            "the agent at another address, such as 127.0.0.1 through an SSH tunnel.")
+        OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (ssmp1.…)") },
             minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         if (pairing.isNotBlank()) {
             Note(parsed.fold(
@@ -167,10 +166,10 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                     (if (p.address.isNotBlank()) "✓ Code ${p.code} for ${p.address}" else "✓ Code ${p.code}. It has no address: enter it below.") +
                         (if (p.salt != null) " Needs the passphrase (section 3)." else "") +
                         (if (p.proxy) " Goes through an HTTPS proxy: its certificate is checked against public certificate authorities." else "") +
-                        // Izmir pairs in post-quantum mode with phones that support it: say which way this phone will pair.
+                        // the server pairs in post-quantum mode with phones that support it: say which way this phone will pair.
                         when {
                             p.pqFingerprint == null -> ""
-                            app.purpie.TestHooks.sdkInt() >= IzmirCrypto.PQ_MIN_SDK -> " Pairs with post-quantum cryptography (PQC)."
+                            app.purpie.TestHooks.sdkInt() >= SsmpCrypto.PQ_MIN_SDK -> " Pairs with post-quantum cryptography (PQC)."
                             else -> " Pairs without post-quantum cryptography (PQC): this phone uses P-256 (PQC needs Android 17 or newer)."
                         }
                 },
@@ -181,7 +180,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             OutlinedButton(onClick = {
                 val target = host.ifBlank { parsed.getOrNull()?.address ?: "" }
                 val proxy = parsed.getOrNull()?.proxy == true
-                // The code's own address may name no port: a proxy answers on 443, not on Izmir's port.
+                // The code's own address may name no port: a proxy answers on 443, not on the server's port.
                 vm.testConnection(target, if (host.isBlank()) Address.defaultPort(proxy) else port,
                     parsed.getOrNull()?.tlsPin, parsed.getOrNull()?.salt, passphrase, proxy)
             }) { Text("Test connection") }
@@ -190,21 +189,21 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
         }
         TestResult(state)
         Note("A code works once and for 5 minutes. Messages, chat names and files are encrypted between " +
-            "this phone and Izmir.")
+            "this phone and the agent.")
     }
 }
 
 /** Where Purpie releases are published (newest first). */
 private const val RELEASES_URL = "https://github.com/serkanmulayim/purpie/releases"
 
-/** App settings: paired Hermes deployments and About. New user-facing options belong here. */
+/** App settings: paired agent deployments and About. New user-facing options belong here. */
 @Composable
 fun SettingsScreen(state: UiState, vm: AppViewModel) {
     val back = (state.screen as? Screen.Settings)?.back ?: Screen.Home
     Page("Settings", state, onBack = { vm.go(back) }) {
-        Section("Hermes")
+        Section("Agents")
         PqNotices(state, vm)
-        if (state.servers.isEmpty()) Note("No paired Hermes.")
+        if (state.servers.isEmpty()) Note("No paired agent.")
         state.servers.forEach { s ->
             ListItem(headlineContent = { Text(s.name) },
                 supportingContent = { Text("${s.url.removePrefix("https://")} · " +
@@ -213,7 +212,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                 modifier = Modifier.clickable { vm.go(Screen.ServerSettings(s.id, state.screen)) })
         }
         TextButton(onClick = { vm.go(Screen.AddServer()) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text("Add a Hermes")
+            Text("Add an agent")
         }
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("Chat colors")
@@ -221,7 +220,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("Chats on this phone")
         Note("Purpie keeps the newest messages of each chat on the phone, still encrypted as received, so chats open " +
-            "at once and can be read offline. Older messages load from Hermes while you scroll up.")
+            "at once and can be read offline. Older messages load from the agent while you scroll up.")
         Note("Messages kept per chat:")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             app.purpie.data.Prefs.CACHE_LIMITS.forEach { n ->
@@ -240,7 +239,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             "all, and are downloaded again when needed. To keep a copy elsewhere, long-press a file: Save to…")
         OutlinedButton(onClick = { vm.clearCache() }, enabled = !state.busy,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Clear cached chats and files") }
-        Note("Deletes the chats and files stored on this phone; they are fetched again from Hermes.")
+        Note("Deletes the chats and files stored on this phone; they are fetched again from the agent.")
         TestResult(state)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("App lock")
@@ -278,7 +277,7 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             vm.setNotify(state.notify.copy(background = on))
         }
         if (state.notify.background) {
-            Note("Check for news every: Izmir answers the moment something happens, so this only sets how often the " +
+            Note("Check for news every: the agent answers the moment something happens, so this only sets how often the " +
                 "phone wakes when nothing happens. Longer saves battery.")
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 app.purpie.data.NotifyPrefs.WAIT_CHOICES.forEach { m ->
@@ -287,13 +286,13 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                 }
             }
         }
-        NotifyRow("New replies", "Notify when Hermes replies", state.notify.replies) {
+        NotifyRow("New replies", "Notify when the agent replies", state.notify.replies) {
             vm.setNotify(state.notify.copy(replies = it)) }
-        NotifyRow("Approvals and questions", "Notify when Hermes waits for your answer", state.notify.approvals) {
+        NotifyRow("Approvals and questions", "Notify when the agent waits for your answer", state.notify.approvals) {
             vm.setNotify(state.notify.copy(approvals = it)) }
         NotifyRow("Notify through ntfy (experimental)", "Shows \"You have messages in Purpie\" while Purpie is " +
             "closed, without a background connection. Needs the ntfy app and Tailscale on this phone, and ntfy turned " +
-            "on in Hermes (hermes izmir ntfy on).", state.notify.ntfy) { vm.setNotify(state.notify.copy(ntfy = it)) }
+            "on in the agent (Hermes: hermes sealish ntfy on).", state.notify.ntfy) { vm.setNotify(state.notify.copy(ntfy = it)) }
         if (state.notify.ntfy) NtfyDetails(state, vm)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         Section("About")
@@ -305,10 +304,11 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
             context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
                 android.net.Uri.parse(RELEASES_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("All releases") }
-        Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-        Note("Messages, chat names and files are encrypted between this phone and Izmir, inside HTTPS with " +
-            "Izmir's own certificate (or a proxy's public one, when Hermes is set up that way). " +
-            "This phone's keys sign every request and receive the encryption keys; a Hermes's settings say where they are kept.")
+        Note("Talks directly to your agent (Sealwing, or Hermes with the Sealish plugin) over SSMP, the Sealwing secure " +
+            "messaging protocol; there is no Purpie server.")
+        Note("Messages, chat names and files are encrypted between this phone and the agent, inside HTTPS with " +
+            "the agent's own certificate (or a proxy's public one, when the agent is set up that way). " +
+            "This phone's keys sign every request and receive the encryption keys; an agent's settings say where they are kept.")
         Note("Without background notifications, Purpie syncs only while it is open (no background battery use).")
     }
 }
@@ -337,36 +337,36 @@ fun ServerSettingsScreen(state: UiState, serverId: String, vm: AppViewModel) {
         Note(server.postQuantumLine(app.purpie.TestHooks.sdkInt()))
         // Read from the Keystore when the screen opens: where the keys are differs from phone to phone.
         remember(serverId) { vm.keyPlaces(serverId) }?.let { Note(it.line()) }
-        Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none running Izmir" } +
-            ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
-        Note("To lock this phone out from the Hermes side: hermes izmir devices, then hermes izmir revoke <id>.")
+        Note("Profiles: " + server.profiles.joinToString { "${it.name} (${it.id})" }.ifEmpty { "none served" } +
+            ". A profile appears here once the agent serves it.")
+        Note("To lock this phone out from the agent's side (Hermes): hermes sealish devices, then hermes sealish revoke <id>.")
         Row(Modifier.padding(16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { vm.go(Screen.AddServer(repairId = serverId)) }) { Text("Pair again") }
-            OutlinedButton(onClick = { confirmForget = true }) { Text("Forget this Hermes") }
+            OutlinedButton(onClick = { confirmForget = true }) { Text("Forget this agent") }
         }
     }
     if (confirmForget) {
         AlertDialog(onDismissRequest = { confirmForget = false },
             title = { Text("Forget ${server.name}?") },
             text = { Text("Removes it and all its profiles from this phone, with unsent messages, and revokes this " +
-                "phone on Hermes when it can be reached. Chats stay on the Hermes machine.") },
+                "phone on the agent when it can be reached. Chats stay on the agent's machine.") },
             confirmButton = { TextButton(onClick = { confirmForget = false; vm.forgetServer(serverId) }) { Text("Forget") } },
             dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
     }
 }
 
-/** Per Hermes: this phone's ntfy server and topic with copy buttons, a button that opens the ntfy app, and a test. */
+/** Per the agent: this phone's ntfy server and topic with copy buttons, a button that opens the ntfy app, and a test. */
 @Composable
 private fun NtfyDetails(state: UiState, vm: AppViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(state.servers.map { s -> s.id to s.ntfy }) { vm.loadNtfy() }
     val rows = state.ntfy
     if (rows == null) {
-        Note("Asking Hermes for this phone's ntfy topic…")
+        Note("Asking the agent for this phone's ntfy topic…")
         return
     }
     if (rows.isEmpty()) {
-        Note("No reachable Hermes sends ntfy notifications. On the Hermes machine: hermes izmir ntfy on, then " +
+        Note("No reachable agent sends ntfy notifications. With Hermes, on the agent's machine: hermes sealish ntfy on, then " +
             "hermes gateway restart.")
         return
     }
@@ -388,7 +388,7 @@ private fun NtfyDetails(state: UiState, vm: AppViewModel) {
         }
         row.test?.let { Note("${row.server}: $it") }
     }
-    Note("The topic belongs to this phone only. Turning this off makes Hermes forget it.")
+    Note("The topic belongs to this phone only. Turning this off makes the agent forget it.")
     if (state.notify.background) {
         Note("With \"Notify in the background\" on, Purpie shows the messages itself and ntfy sends nothing.")
     }
@@ -415,7 +415,7 @@ private fun NotifyRow(title: String, note: String, checked: Boolean, onChange: (
         modifier = Modifier.clickable { onChange(!checked) })
 }
 
-/** One color design: a mini preview (background, your bubble, Hermes's bubble) and its name. */
+/** One color design: a mini preview (background, your bubble, the agent's bubble) and its name. */
 @Composable
 private fun PaletteRow(palette: ChatPalette, selected: Boolean, onPick: () -> Unit) {
     val c = palette.colors()

@@ -1,8 +1,8 @@
 import Foundation
 
-/// Where a Hermes is reached: a host name or IP address and a port (LAN, a VPN such as Tailscale, or a tunnel).
+/// Where an agent is reached: a host name or IP address and a port (LAN, a VPN such as Tailscale, or a tunnel).
 public enum Address {
-    public static let defaultPort = 8790 // Izmir's default port
+    public static let defaultPort = 8790 // the server's default port
     public static let proxyPort = 443 // the port of an HTTPS proxy (e.g. Cloudflare Tunnel)
     private static let hostPattern = "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$" // names and IPv4 addresses
 
@@ -23,17 +23,17 @@ public enum Address {
             p = String(h[h.index(after: colon)...])
             h = String(h[..<colon])
         }
-        if h.isEmpty { return .failure(Invalid(message: "Enter the Hermes machine's name or IP address.")) }
+        if h.isEmpty { return .failure(Invalid(message: "Enter the agent's name or IP address.")) }
         if h.contains("/") || h.range(of: hostPattern, options: .regularExpression) == nil {
-            return .failure(Invalid(message: "Use only a host name like my-hermes or an IP address like 192.168.1.20."))
+            return .failure(Invalid(message: "Use only a host name like my-agent or an IP address like 192.168.1.20."))
         }
         guard let number = Int(p), (1...65535).contains(number) else {
-            return .failure(Invalid(message: "The port is a number from 1 to 65535 (Izmir uses \(defaultPort))."))
+            return .failure(Invalid(message: "The port is a number from 1 to 65535 (the default is \(defaultPort))."))
         }
         return .success("https://\(h):\(number)")
     }
 
-    /// The port used when an address names none: an HTTPS proxy answers on 443, Izmir itself on its own port.
+    /// The port used when an address names none: an HTTPS proxy answers on 443, the server itself on its own port.
     public static func defaultPort(proxy: Bool) -> String { String(proxy ? proxyPort : defaultPort) }
 
     /// Host and port of a saved base URL (for editing it again).
@@ -60,7 +60,7 @@ public enum MetricsText {
         var out: [StatRow] = []
         if let t = m.turnSeconds {
             out.append(StatRow(label: "Response time", value: seconds(t),
-                               note: "From your message reaching Hermes until the whole reply was finished."))
+                               note: "From your message reaching the agent until the whole reply was finished."))
         }
         if let t = m.ttftSeconds {
             out.append(StatRow(label: "First words after", value: seconds(t),
@@ -70,7 +70,7 @@ public enum MetricsText {
         out.append(StatRow(label: "Context used",
                            value: ctx.map { "\(num(m.contextTokens)) of \(num($0)) tokens (\(pct(m.contextTokens, $0)))" }
                                ?? "\(num(m.contextTokens)) tokens",
-                           note: "How much of the model's working memory this conversation fills. Near 100%, Hermes " +
+                           note: "How much of the model's working memory this conversation fills. Near 100%, the agent " +
                                "compresses older messages."))
         out.append(StatRow(label: "Answer length",
                            value: "\(num(m.outputTokens)) tokens (≈ \(num(Int(Double(m.outputTokens) * wordsPerToken))) words)",
@@ -125,8 +125,8 @@ public enum ChatPalette: String, CaseIterable, Sendable {
 
     /// One-line description in Settings.
     public var note: String {
-        self == .dark ? "Dark grey background, deep purple for you, dark green for Hermes"
-            : "Light background, lighter purple for you, light green for Hermes"
+        self == .dark ? "Dark grey background, deep purple for you, dark green for the agent"
+            : "Light background, lighter purple for you, light green for the agent"
     }
 
     /// The stored choice, or Dark.
@@ -163,10 +163,10 @@ public enum KeepFiles: String, CaseIterable, Sendable {
 
 /// Notification choices (Settings → Notifications).
 public struct NotifyPrefs: Equatable, Sendable {
-    public var replies = true // notify when Hermes replies while the app is in the background
-    public var approvals = true // notify when Hermes waits for an approval or an answer
+    public var replies = true // notify when the agent replies while the app is in the background
+    public var approvals = true // notify when the agent waits for an approval or an answer
     public var background = false // check for news in the background (iOS decides when)
-    public var ntfy = false // use the ntfy app: Izmir posts "You have messages in Purpie" to an ntfy topic
+    public var ntfy = false // use the ntfy app: the server posts "You have messages in Purpie" to an ntfy topic
 
     /// Choices from their parts.
     public init(replies: Bool = true, approvals: Bool = true, background: Bool = false, ntfy: Bool = false) {
@@ -177,15 +177,15 @@ public struct NotifyPrefs: Equatable, Sendable {
     }
 }
 
-/// The Settings line about which HTTPS certificate this device accepts for a Hermes.
+/// The Settings line about which HTTPS certificate this device accepts for an agent.
 public enum HttpsCheck {
-    /// A Hermes reached directly or through a forwarder: only its own certificate is accepted.
-    public static let pinned = "HTTPS: this device accepts only Izmir's own certificate, the one named in the pairing code."
-    /// A Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way.
+    /// An agent reached directly or through a forwarder: only its own certificate is accepted.
+    public static let pinned = "HTTPS: this device accepts only the agent's own certificate, the one named in the pairing code."
+    /// An agent reached through an HTTPS proxy: the proxy's certificate is checked the public way.
     public static let proxy = "HTTPS through a proxy: this device checks the proxy's certificate against public certificate " +
-        "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this device and Izmir, and signed."
+        "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this device and the agent, and signed."
 
-    /// The line for one Hermes; [proxy]: it was paired through an HTTPS proxy.
+    /// The line for one agent; [proxy]: it was paired through an HTTPS proxy.
     public static func line(proxy: Bool) -> String { proxy ? Self.proxy : pinned }
 
     /// Added to the note under a pasted pairing code of the proxy route.

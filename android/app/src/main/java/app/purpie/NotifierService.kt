@@ -13,7 +13,7 @@ import app.purpie.data.Prefs
 import app.purpie.data.SavedServer
 import app.purpie.data.apiFor
 import app.purpie.data.saveKeys
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +29,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Keeps one long-poll per profile while the app is in the background and shows notifications for replies and
- * cards. Each request waits up to the chosen minutes; Izmir answers at once when something happens, so delivery is
+ * cards. Each request waits up to the chosen minutes; the server answers at once when something happens, so delivery is
  * instant and the phone wakes rarely. Pauses while the app is on screen (the app syncs itself then).
  */
 class NotifierService : Service() {
@@ -66,7 +66,7 @@ class NotifierService : Service() {
         super.onDestroy()
     }
 
-    /** One loop per paired Hermes; stops the service when background notifications are off. */
+    /** One loop per paired agent; stops the service when background notifications are off. */
     private suspend fun run() {
         val prefs = Prefs(this)
         val choices = prefs.notify()
@@ -83,7 +83,7 @@ class NotifierService : Service() {
     }
 
     /** Find the server's profiles (retrying while it is unreachable) and poll each one. */
-    private suspend fun serverLoop(server: SavedServer, api: IzmirApi, waitSeconds: Int) {
+    private suspend fun serverLoop(server: SavedServer, api: SsmpApi, waitSeconds: Int) {
         var failures = 0
         while (scope.isActive) {
             try {
@@ -99,7 +99,7 @@ class NotifierService : Service() {
     }
 
     /** Long-poll one profile and notify about new replies and cards while the app is not on screen. */
-    private suspend fun profileLoop(server: SavedServer, api: IzmirApi, profile: String, profileName: String,
+    private suspend fun profileLoop(server: SavedServer, api: SsmpApi, profile: String, profileName: String,
                                     waitSeconds: Int) {
         val key = "${server.id}/$profile"
         var cursor: Long? = null
@@ -136,7 +136,7 @@ class NotifierService : Service() {
         }
     }
 
-    /** Show a notification for one new message from Hermes, if the user wants that kind. */
+    /** Show a notification for one new message from the agent, if the user wants that kind. */
     private fun notifyFor(server: SavedServer, profile: String, profileName: String, m: JsonObject,
                           titles: Map<String, String>, replies: Boolean, approvals: Boolean, locked: Boolean) {
         if (m["sender"]?.jsonPrimitive?.content != "agent") return

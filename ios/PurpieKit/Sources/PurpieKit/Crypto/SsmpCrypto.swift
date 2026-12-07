@@ -17,27 +17,27 @@ public struct CryptoError: Error, LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
-/// Izmir protocol encryption (same as the plugin's crypto.py and Purpie Android; checked by the shared vectors).
+/// the server protocol encryption (same as the plugin's crypto.py and Purpie Android; checked by the shared vectors).
 ///
 /// Every symmetric step is AES-256-GCM with a 12-byte random IV and a 16-byte tag; a sealed blob is
 /// IV | ciphertext | tag. AAD strings bind each blob to its place and are rebuilt here, never sent.
-public enum IzmirCrypto {
-    public static let v = "izmir/v1" // AAD prefix and HKDF salt
+public enum SsmpCrypto {
+    public static let v = "ssmp/v1" // AAD prefix and HKDF salt
     public static let keyBytes = 32 // AES-256
     public static let ivBytes = 12 // GCM IV
     public static let tagBytes = 16 // GCM tag
     public static let chunkBytes = 64 * 1024 // plaintext bytes per file chunk
     public static let sealedChunkBytes = ivBytes + chunkBytes + tagBytes // bytes per full encrypted chunk
-    public static let pairPrefix = "izmir1." // pairing text prefix
+    public static let pairPrefix = "ssmp1." // pairing text prefix
     public static let qrTlsProxy: UInt8 = 0x01 // pairing flag: HTTPS ends at a proxy; its certificate is checked against public authorities
     public static let qrPassphrase: UInt8 = 0x02 // pairing flag: needs the passphrase; a 16-byte salt follows the flags
-    public static let qrPostQuantum: UInt8 = 0x04 // pairing flag: Izmir offers post-quantum pairing; a 48-byte fingerprint ends the text
-    public static let pqV = "izmir/v2" // post-quantum mode: prefix of its AAD and signed strings, and its HKDF salt
-    public static let pqFingerprintBytes = 48 // SHA-384 of Izmir's ML-KEM public key followed by its ML-DSA public key
+    public static let qrPostQuantum: UInt8 = 0x04 // pairing flag: the server offers post-quantum pairing; a 48-byte fingerprint ends the text
+    public static let pqV = "ssmp/v2" // post-quantum mode: prefix of its AAD and signed strings, and its HKDF salt
+    public static let pqFingerprintBytes = 48 // SHA-384 of the server's ML-KEM public key followed by its ML-DSA public key
     public static let pqMinOS = 26 // first iOS version that pairs in post-quantum mode (CryptoKit has both algorithms)
     public static let pqCaps = ["ml-kem-1024", "ml-dsa-87"] // what a device lists when pairing to get post-quantum mode
     public static let saltBytes = 16 // passphrase salt
-    public static let passphraseIterations = 600_000 // PBKDF2-HMAC-SHA256 rounds, as Izmir
+    public static let passphraseIterations = 600_000 // PBKDF2-HMAC-SHA256 rounds, as the server
     public static let nonceBytes = 16 // random bytes of a request nonce
 
     // MARK: - Primitives
@@ -88,7 +88,7 @@ public enum IzmirCrypto {
         }
     }
 
-    /// HKDF-SHA256 (salt "izmir/v1") → 32 bytes.
+    /// HKDF-SHA256 (salt "ssmp/v1") → 32 bytes.
     public static func hkdf(_ ikm: Data, info: String) -> Data {
         let prk = Data(HMAC<SHA256>.authenticationCode(for: ikm, using: SymmetricKey(data: Data(v.utf8))))
         return Data(HMAC<SHA256>.authenticationCode(for: Data(info.utf8) + [1], using: SymmetricKey(data: prk)))
@@ -120,7 +120,7 @@ public enum IzmirCrypto {
 
     // MARK: - Request signing: every call after pairing is signed both ways
 
-    /// AES key that unlocks KEKs sent to this device, from ECDH(Izmir's one-time key, the key-agreement key).
+    /// AES key that unlocks KEKs sent to this device, from ECDH(the server's one-time key, the key-agreement key).
     public static func kekWrapKey(_ shared: Data) -> Data { hkdf(shared, info: "kek") }
 
     /// A fresh request nonce (base64url).
@@ -225,9 +225,9 @@ public enum IzmirCrypto {
         public let address: String // host:port the app uses ("" = ask the user)
         public let code: String // one-time code
         public let serverKey: Data // the server's static public key (65 bytes)
-        public let tlsPin: Data // SHA-256 of Izmir's own TLS certificate (the only one the app trusts, unless [proxy])
+        public let tlsPin: Data // SHA-256 of the server's own TLS certificate (the only one the app trusts, unless [proxy])
         public let salt: Data? // passphrase salt; set when pairing needs the passphrase
-        public var pqFingerprint: Data? = nil // SHA-384 of Izmir's post-quantum keys; set when Izmir offers that mode
+        public var pqFingerprint: Data? = nil // SHA-384 of the server's post-quantum keys; set when the server offers that mode
         public var proxy = false // HTTPS ends at a proxy: public authorities and the host name are checked, not [tlsPin]
     }
 
@@ -240,13 +240,13 @@ public enum IzmirCrypto {
     /// The capabilities this device lists when pairing, worked out from its system version (iOS 26 or newer has both).
     public static var capabilities: [String] { pqSupported ? pqCaps : [] }
 
-    /// Parse a pairing text; throws if it is not one. Format: `izmir1.` + base64url of [address length]
+    /// Parse a pairing text; throws if it is not one. Format: `ssmp1.` + base64url of [address length]
     /// [address, UTF-8][code, 9 ASCII bytes][server public key, compressed, 33 bytes][certificate SHA-256, 32 bytes]
     /// [flags, 1 byte, only when not 0][passphrase salt, 16 bytes, only with the passphrase flag][post-quantum key
     /// fingerprint, 48 bytes, only with the post-quantum flag]. The proxy flag adds no bytes.
     public static func parsePairing(_ text: String) throws -> PairingText {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix(pairPrefix) else { throw CryptoError("This is not an Izmir pairing code.") }
+        guard t.hasPrefix(pairPrefix) else { throw CryptoError("This is not an SSMP pairing code.") }
         let raw = [UInt8]((try? b64d(String(t.dropFirst(pairPrefix.count)))) ?? Data())
         let damaged = CryptoError("This pairing code is damaged; show a new one.")
         guard let first = raw.first else { throw damaged }
@@ -270,7 +270,7 @@ public enum IzmirCrypto {
             proxy: flags & qrTlsProxy != 0)
     }
 
-    /// The pairing passphrase as a 32-byte key, as Izmir derives it: PBKDF2-HMAC-SHA256 (600k rounds) over the UTF-8
+    /// The pairing passphrase as a 32-byte key, as the server derives it: PBKDF2-HMAC-SHA256 (600k rounds) over the UTF-8
     /// of its NFKC form without surrounding spaces. Takes about a second; call off the main thread.
     public static func passphraseKey(_ passphrase: String, salt: Data) -> Data {
         let password = Array(passphrase.precomposedStringWithCompatibilityMapping
@@ -295,26 +295,26 @@ public enum IzmirCrypto {
         "\(v)|pair|resp|\(appEpk)|\(serverEpk)"
     }
 
-    /// The token sent with unsigned calls when Izmir has a passphrase (X-Izmir-Token); it does not reveal it.
+    /// The token sent with unsigned calls when the server has a passphrase (X-SSMP-Token); it does not reveal it.
     public static func apiToken(_ psk: Data) -> String { b64e(hkdf(psk, info: "api-token")) }
 
     /// Key of the pairing request (only the server's static key can derive it too); [psk]: passphrase key or empty.
     public static func pairReqKey(_ es: Data, _ psk: Data = Data()) -> Data { hkdf(es + psk, info: "pair-req") }
 
-    /// Key of Izmir's pairing answer, from both shared secrets and the passphrase key (if any).
+    /// Key of the server's pairing answer, from both shared secrets and the passphrase key (if any).
     public static func pairRespKey(_ es: Data, _ ee: Data, _ psk: Data = Data()) -> Data {
         hkdf(es + ee + psk, info: "pair-resp")
     }
 
-    // MARK: - Post-quantum mode: ML-KEM-1024 and ML-DSA-87 next to P-256, HKDF-SHA384, strings under izmir/v2
+    // MARK: - Post-quantum mode: ML-KEM-1024 and ML-DSA-87 next to P-256, HKDF-SHA384, strings under ssmp/v2
 
     /// SHA-384 of [data].
     public static func sha384(_ data: Data) -> Data { Data(SHA384.hash(data: data)) }
 
-    /// What the QR carries of Izmir's post-quantum keys: SHA-384 over the ML-KEM key followed by the ML-DSA key.
+    /// What the QR carries of the server's post-quantum keys: SHA-384 over the ML-KEM key followed by the ML-DSA key.
     public static func pqFingerprint(_ kemPublic: Data, _ dsaPublic: Data) -> Data { sha384(kemPublic + dsaPublic) }
 
-    /// HKDF-SHA384 (salt "izmir/v2") → 32 bytes: every key derived in post-quantum mode.
+    /// HKDF-SHA384 (salt "ssmp/v2") → 32 bytes: every key derived in post-quantum mode.
     public static func pqHkdf(_ ikm: Data, info: String) -> Data {
         let key = HKDF<SHA384>.deriveKey(inputKeyMaterial: SymmetricKey(data: ikm), salt: Data(pqV.utf8),
                                          info: Data(info.utf8), outputByteCount: keyBytes)
@@ -340,7 +340,7 @@ public enum IzmirCrypto {
         pqHkdf(es + ps + psk, info: "pair-req")
     }
 
-    /// Key of Izmir's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets and the passphrase key.
+    /// Key of the server's post-quantum pairing answer: both P-256 secrets, both ML-KEM secrets and the passphrase key.
     public static func pqPairRespKey(_ es: Data, _ ee: Data, _ ps: Data, _ pe: Data, _ psk: Data = Data()) -> Data {
         pqHkdf(es + ee + ps + pe + psk, info: "pair-resp")
     }
@@ -360,12 +360,12 @@ public enum IzmirCrypto {
         "\(pqV)|req|\(method.uppercased())|\(path)|\(time)|\(nonce)|\(pqBodyHash(body))"
     }
 
-    /// What both of Izmir's answer signatures cover for a post-quantum device.
+    /// What both of the server's answer signatures cover for a post-quantum device.
     public static func pqResponseString(_ nonce: String, _ status: Int, _ body: Data) -> String {
         "\(pqV)|resp|\(nonce)|\(status)|\(pqBodyHash(body))"
     }
 
-    /// Izmir's two post-quantum public keys, as downloaded and checked against the QR ([checkedPqKeys]).
+    /// the server's two post-quantum public keys, as downloaded and checked against the QR ([checkedPqKeys]).
     public struct PqServerKeys: Sendable {
         public let kem: Data // ML-KEM-1024 public key: this device seals a secret to it when pairing
         public let dsa: Data // ML-DSA-87 public key: checks every answer after pairing
@@ -377,7 +377,7 @@ public enum IzmirCrypto {
         }
     }
 
-    /// Izmir's downloaded post-quantum keys {kem, dsa}, only if they hash to the fingerprint from the QR; otherwise
+    /// the server's downloaded post-quantum keys {kem, dsa}, only if they hash to the fingerprint from the QR; otherwise
     /// an error, and pairing stops before anything is sealed to them.
     public static func checkedPqKeys(_ answer: JSON, fingerprint: Data) throws -> PqServerKeys {
         let kem = (try? b64d(answer["kem"]?.string ?? "")) ?? Data()
@@ -385,14 +385,14 @@ public enum IzmirCrypto {
         let got = [UInt8](pqFingerprint(kem, dsa)), want = [UInt8](fingerprint)
         // Compared without an early exit.
         guard got.count == want.count, zip(got, want).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0 else {
-            throw CryptoError("This Izmir's post-quantum keys do not match the pairing code. Pairing stopped; "
+            throw CryptoError("This agent's post-quantum keys do not match the pairing code. Pairing stopped; "
                 + "nothing was sent. Show a new code and try again.")
         }
         return PqServerKeys(kem: kem, dsa: dsa)
     }
 
-    /// One pairing in progress: build the request, then open the response. With [pq] (Izmir's checked post-quantum
-    /// keys; iOS 26 or newer) the pairing is post-quantum: a secret is sealed to Izmir's ML-KEM key, a one-time
+    /// One pairing in progress: build the request, then open the response. With [pq] (the server's checked post-quantum
+    /// keys; iOS 26 or newer) the pairing is post-quantum: a secret is sealed to the server's ML-KEM key, a one-time
     /// ML-KEM key is sent, and all four secrets go into the keys; the device keys must then be post-quantum too.
     public struct Handshake {
         private let pairing: PairingText // from the QR
@@ -402,7 +402,7 @@ public enum IzmirCrypto {
         private let es: Data // secret with the server's static key
         private let pq: Bool // a post-quantum pairing
         private let kemSeed: Data // post-quantum: this pairing's one-time ML-KEM key, as its seed
-        private let ps: Data // post-quantum: the secret sealed to Izmir's ML-KEM key
+        private let ps: Data // post-quantum: the secret sealed to the server's ML-KEM key
         private let kemCt: String // post-quantum: the ciphertext of [ps], sent in the request
         private let kemEpk: String // post-quantum: the one-time ML-KEM public key, sent in the request
         private let caps: [String] // the capability list sent in the request (left out when empty)

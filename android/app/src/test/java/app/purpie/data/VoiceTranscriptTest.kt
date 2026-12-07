@@ -1,7 +1,7 @@
 package app.purpie.data
 
 import app.purpie.net.Event
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,10 +9,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The user's voice message: a recording first, then the text Hermes heard (Izmir's message type transcript). */
+/** The user's voice message: a recording first, then the text the agent heard (the server's message type transcript). */
 class VoiceTranscriptTest {
     /** Parse a JSON object literal. */
-    private fun obj(text: String) = IzmirApi.json.parseToJsonElement(text) as JsonObject
+    private fun obj(text: String) = SsmpApi.json.parseToJsonElement(text) as JsonObject
 
     /** The voice message as sent: a file marked voice. */
     private fun recording(seq: Long, id: String = "v1", created: Double = 100.0) = Event(seq, "message", obj(
@@ -20,7 +20,7 @@ class VoiceTranscriptTest {
             "body":{"file_id":"f-$id","key":"k","name":"voice-$id.ogg","mime":"audio/ogg","size":2048,"caption":"",
             "voice":true}}"""))
 
-    /** The same message once Hermes has turned it into text. */
+    /** The same message once the agent has turned it into text. */
     private fun transcript(seq: Long, id: String = "v1", created: Double = 100.0) = Event(seq, "message", obj(
         """{"id":"$id","conversation_id":"c1","sender":"user","type":"transcript","status":"delivered",
             "created":$created,"body":{"text":"What is the weather?"}}"""))
@@ -67,7 +67,7 @@ class VoiceTranscriptTest {
         assertEquals(20_000L, mine.convertingLeftMs(140_000))
         assertEquals(0L, mine.convertingLeftMs(160_000)) // no text came: a plain recording again
         assertEquals(VOICE_CONVERT_MS, mine.convertingLeftMs(90_000)) // a clock a little behind: never more than a minute
-        // Not while it is still being sent, not Hermes's voice notes, not other files, not text.
+        // Not while it is still being sent, not the agent's voice notes, not other files, not text.
         val sending = ChatItem("s1", "c1", true, "file", "", Double.MAX_VALUE, delivery = Delivery.SENDING,
             file = FileRef("", "", "voice.ogg", "audio/ogg", 1, "", null, true))
         assertEquals(0L, sending.convertingLeftMs(100_000))

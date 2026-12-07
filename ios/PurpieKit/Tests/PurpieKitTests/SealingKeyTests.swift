@@ -103,7 +103,7 @@ import Testing
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
         let prefs = Prefs(store: store)
-        prefs.servers = [SavedServer(id: "s1", name: "Hermes", url: "https://h:8790", deviceId: "d1",
+        prefs.servers = [SavedServer(id: "s1", name: "Agent", url: "https://h:8790", deviceId: "d1",
                                      sealedKeys: try Secrets.seal("the keyring"), tlsPin: "pin")]
         prefs.outbox = [OutboxItem(serverId: "s1", profile: "default", id: "m1", conversationId: "c1", text: "hello", createdAt: 1)]
         let oldKeyring = prefs.servers[0].sealedKeys

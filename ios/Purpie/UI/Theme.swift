@@ -7,9 +7,9 @@ struct ChatColors {
     let surface: Color // input field, sheets, cards
     let user: Color // your bubbles
     let onUser: Color // text on your bubbles
-    let agent: Color // Hermes's bubbles
-    let onAgent: Color // text on Hermes's bubbles
-    let agentCode: Color // code blocks and tables inside Hermes's bubbles
+    let agent: Color // the agent's bubbles
+    let onAgent: Color // text on the agent's bubbles
+    let agentCode: Color // code blocks and tables inside the agent's bubbles
     let accent: Color // buttons, links, section titles
     let accentContainer: Color // light accent fills (avatars, chips)
     let onAccentContainer: Color // text on accent fills
@@ -120,7 +120,7 @@ struct BarTitle: View {
     }
 }
 
-/// Count of unread messages from Hermes in a small round badge (nothing when 0; "99+" above 99).
+/// Count of unread messages from the agent in a small round badge (nothing when 0; "99+" above 99).
 struct UnreadBadge: View {
     @Environment(\.chat) private var c // colors
     let count: Int // unread messages

@@ -4,7 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import java.io.File
 
-/** Records one voice message at a time from the microphone, as Ogg Opus (small, and read by Hermes's speech-to-text). */
+/** Records one voice message at a time from the microphone, as Ogg Opus (small, and read by the agent's speech-to-text). */
 class VoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null // the recording in progress, if any
     private var file: File? = null // where it is written (app cache, deleted after reading)

@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// Full-screen camera that reads one QR code (the pairing code from `hermes izmir pair`).
+/// Full-screen camera that reads one QR code (the pairing code from `hermes sealish pair`).
 struct QRScannerView: View {
     let onCode: (String) -> Void // a QR was read
     let onCancel: () -> Void // closed without a code

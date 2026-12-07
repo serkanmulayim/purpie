@@ -68,16 +68,16 @@ fun OnlineDot(online: Boolean) {
     Box(Modifier.size(10.dp).background(if (online) Color(0xFF22C55E) else Color(0xFF9CA3AF), CircleShape))
 }
 
-/** Top-bar title that opens a menu of paired Hermes deployments (and "Add a Hermes"). */
+/** Top-bar title that opens a menu of paired agent deployments (and "Add an agent"). */
 @Composable
-private fun HermesPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) {
+private fun AgentPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.clip16().clickable { open = true }.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OnlineDot(selected?.online == true)
             Text(selected?.name ?: "Purpie", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Filled.ArrowDropDown, "Choose Hermes")
+            Icon(Icons.Filled.ArrowDropDown, "Choose agent")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             state.servers.forEach { s ->
@@ -88,7 +88,7 @@ private fun HermesPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) 
                     onClick = { open = false; vm.selectServer(s.id) })
             }
             HorizontalDivider()
-            DropdownMenuItem(text = { Text("Add a Hermes") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
+            DropdownMenuItem(text = { Text("Add an agent") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
                 onClick = { open = false; vm.go(Screen.AddServer()) })
         }
     }
@@ -97,7 +97,7 @@ private fun HermesPicker(state: UiState, selected: ServerUi?, vm: AppViewModel) 
 /** Rounded clip for small touch targets. */
 private fun Modifier.clip16() = this.then(Modifier.clip(RoundedCornerShape(16.dp)))
 
-/** Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename or remove it. */
+/** Home: the selected the agent's profiles; tap one for its chats, long-press one to rename or remove it. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(state: UiState, vm: AppViewModel) {
@@ -126,7 +126,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.OutlinedTextField(name, { name = it.take(40) }, singleLine = true,
                         label = { Text("Name, e.g. Work") })
-                    Text("Saved on the Hermes machine: every paired device shows the new name within a minute.",
+                    Text("Saved on the agent's machine: every paired device shows the new name within a minute.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
@@ -137,18 +137,18 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } })
     }
     removing?.let { p ->
-        val setup = if (p.id == "default") "hermes izmir setup" else "hermes -p ${p.id} izmir setup"
+        val setup = if (p.id == "default") "hermes sealish setup" else "hermes -p ${p.id} sealish setup"
         AlertDialog(onDismissRequest = { removing = null },
             title = { Text("Remove ${p.name} from the app?") },
-            text = { Text("Hermes stops serving this profile to every paired device, now and after restarts. Its " +
-                "chats stay on the Hermes machine. To bring it back, run there:\n\n$setup\nhermes gateway restart") },
+            text = { Text("The agent stops serving this profile to every paired device, now and after restarts. Its " +
+                "chats stay on the agent's machine. To bring it back with Hermes, run there:\n\n$setup\nhermes gateway restart") },
             confirmButton = { TextButton(onClick = { selected?.let { vm.removeProfile(it.id, p.id) }; removing = null }) {
                 Text("Remove", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
     Scaffold(
         topBar = {
-            TopAppBar(colors = barColors(), title = { HermesPicker(state, selected, vm) }, actions = {
+            TopAppBar(colors = barColors(), title = { AgentPicker(state, selected, vm) }, actions = {
                 IconButton(onClick = { vm.go(Screen.Settings(Screen.Home)) }) { Icon(Icons.Filled.Settings, "Settings") }
             })
         },
@@ -200,7 +200,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
 }
 
 /**
- * One closable notice per Hermes whose pairing could use post-quantum cryptography now ([ServerUi.pqNotice]), with
+ * One closable notice per the agent whose pairing could use post-quantum cryptography now ([ServerUi.pqNotice]), with
  * a button that opens the pair-again screen. Shown on Home and in Settings; it never blocks anything.
  */
 @Composable
@@ -209,7 +209,7 @@ fun PqNotices(state: UiState, vm: AppViewModel) {
         androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.secondaryContainer,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip16()) {
             Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
-                // The name tells the notices apart when several Hermeses are paired.
+                // The name tells the notices apart when several agents are paired.
                 Text((if (state.servers.size > 1) "${s.name}: " else "") + app.purpie.data.PqNotice.TEXT,
                     style = MaterialTheme.typography.bodyMedium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -232,32 +232,32 @@ private fun Avatar(name: String) {
     }
 }
 
-/** Shown when the Hermes has no profile with Izmir enabled: what to run on the Hermes machine. */
+/** Shown when the agent has no profile with the server enabled: what to run on the agent's machine. */
 @Composable
 private fun ConfigureProfiles(server: ServerUi) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Configure Hermes for profiles", style = MaterialTheme.typography.headlineSmall)
-        Text("${server.name} is reachable, but no profile serves the app yet. On the Hermes machine, enable Izmir " +
-            "for each profile you want to chat with (they share one port), then restart the gateway:")
+        Text("Configure the agent for profiles", style = MaterialTheme.typography.headlineSmall)
+        Text("${server.name} is reachable, but no profile serves the app yet. With Hermes, enable Sealish on the agent's " +
+            "machine for each profile you want to chat with (they share one port), then restart the gateway:")
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Text("hermes -p <profile> izmir setup\nhermes gateway restart\nhermes -p <profile> izmir status",
+            Text("hermes -p <profile> sealish setup\nhermes gateway restart\nhermes -p <profile> sealish status",
                 fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.fillMaxWidth().padding(12.dp))
         }
         Text("A profile without its own copy of the plugin needs it first: install the plugin for that profile " +
-            "and run `hermes -p <profile> plugins enable izmir`. Profiles appear here within a minute.",
+            "and run `hermes -p <profile> plugins enable sealish`. Profiles appear here within a minute.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Shown when the Hermes refused this phone (revoked, or paired before a reset). */
+/** Shown when the agent refused this phone (revoked, or paired before a reset). */
 @Composable
 private fun PairAgain(server: ServerUi, vm: AppViewModel) {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Pair again", style = MaterialTheme.typography.headlineSmall)
         Text("${server.name} no longer accepts this phone (it was revoked, or paired with an older version). " +
-            "Create a new code on the Hermes machine with `hermes izmir pair` and pair again.")
+            "Create a new code on the agent's machine (`hermes sealish pair` or `sealwing pair`) and pair again.")
         Button(onClick = { vm.go(Screen.AddServer(repairId = server.id)) }) { Text("Pair again") }
     }
 }
@@ -302,7 +302,7 @@ fun ConversationsScreen(state: UiState, serverId: String, profile: String, vm: A
     deleting?.let { c ->
         AlertDialog(onDismissRequest = { deleting = null },
             title = { Text("Delete this chat?") },
-            text = { Text("“${c.title}” is deleted everywhere: its messages and files, Hermes's own session " +
+            text = { Text("“${c.title}” is deleted everywhere: its messages and files, the agent's own session " +
                 "history for it, and the copy on every paired phone. This cannot be undone.") },
             confirmButton = { TextButton(onClick = { vm.deleteConversation(serverId, profile, c.id); deleting = null }) {
                 Text("Delete", color = MaterialTheme.colorScheme.error) } },
@@ -361,7 +361,7 @@ fun ConversationsScreen(state: UiState, serverId: String, profile: String, vm: A
     }
 }
 
-/** Count of unread messages from Hermes in a small round badge (nothing when 0; "99+" above 99). */
+/** Count of unread messages from the agent in a small round badge (nothing when 0; "99+" above 99). */
 @Composable
 fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return

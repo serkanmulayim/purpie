@@ -64,10 +64,10 @@ enum Notifier {
         for server in prefs.servers {
             guard let text = Secrets.open(server.sealedKeys),
                   let ring = Keyring.fromJSON(text, keysFor: { EnclaveDeviceKeys.load($0) }),
-                  let pin = try? IzmirCrypto.b64d(server.tlsPin) else { continue }
+                  let pin = try? SsmpCrypto.b64d(server.tlsPin) else { continue }
             let session = PinnedSession(pin: pin, proxy: server.tlsProxy ?? false, readTimeout: 20)
             defer { session.close() }
-            let api = IzmirApi(server.url, keyring: ring, onKeysChanged: {
+            let api = SsmpApi(server.url, keyring: ring, onKeysChanged: {
                 if let sealed = try? Secrets.seal(ring.toJSON()) {
                     prefs.servers = prefs.servers.map { var s = $0; if s.id == server.id { s.sealedKeys = sealed }; return s }
                 }

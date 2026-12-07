@@ -15,7 +15,7 @@ private func status(_ seq: Int64, _ id: String, _ value: String) -> Event {
     Event(seq: seq, kind: "status", data: js(#"{"message_id":"\#(id)","conversation_id":"c1","status":"\#(value)"}"#))
 }
 
-/// Applying Izmir sync events to what the app shows.
+/// Applying the server sync events to what the app shows.
 struct SyncReducerTests {
     /// Messages, statuses and conversations land where the screens read them, in time order.
     @Test func eventsBuildConversationsMessagesAndStatuses() {
@@ -92,7 +92,7 @@ struct SyncReducerTests {
     }
 }
 
-/// Unread counts: Hermes's messages after a chat's read marker or the profile's baseline.
+/// Unread counts: the agent's messages after a chat's read marker or the profile's baseline.
 struct UnreadTests {
     /// A message in conversation c1 or c2.
     private func item(_ id: String, _ conv: String, _ fromUser: Bool, _ type: String, _ at: Double) -> ChatItem {
@@ -109,8 +109,8 @@ struct UnreadTests {
                                       "c2": ["f": item("f", "c2", false, "text", 25)]])
     }
 
-    /// Only Hermes's texts, files and cards count; the user's messages and statistics do not.
-    @Test func countsHermesMessagesAfterTheMarker() {
+    /// Only the agent's texts, files and cards count; the user's messages and statistics do not.
+    @Test func countsAgentMessagesAfterTheMarker() {
         #expect(chats.unread("c1", seen: [:]) == 3)
         #expect(chats.unread("c1", seen: ["c1": 10]) == 2)
         #expect(chats.unread("c1", seen: ["c1": chats.newest("c1")]) == 0)
@@ -129,20 +129,20 @@ struct UnreadTests {
 struct SmallTests {
     /// Tailscale names, IPs and pasted addresses become https://host:port; wrong input gets a readable reason.
     @Test func addresses() throws {
-        #expect(try Address.url(" my-hermes ", "8790").get() == "https://my-hermes:8790")
+        #expect(try Address.url(" my-agent ", "8790").get() == "https://my-agent:8790")
         #expect(try Address.url("100.101.102.103", "8790").get() == "https://100.101.102.103:8790")
-        #expect(try Address.url("my-hermes.tail1234.ts.net", "9000").get() == "https://my-hermes.tail1234.ts.net:9000")
+        #expect(try Address.url("my-agent.tail1234.ts.net", "9000").get() == "https://my-agent.tail1234.ts.net:9000")
         #expect(try Address.url("http://localhost:8791/", "8790").get() == "https://localhost:8791")
         func error(_ h: String, _ p: String) -> String {
             if case let .failure(e) = Address.url(h, p) { return e.message }
             return ""
         }
         #expect(error("", "8790").contains("name or IP"))
-        #expect(error("my-hermes/api", "8790").contains("only a host name"))
+        #expect(error("my-agent/api", "8790").contains("only a host name"))
         #expect(error("bad host", "8790").contains("only a host name"))
-        #expect(error("my-hermes", "port").contains("1 to 65535"))
-        #expect(error("my-hermes", "70000").contains("1 to 65535"))
-        #expect(Address.parts("https://my-hermes:8790") == ("my-hermes", "8790"))
+        #expect(error("my-agent", "port").contains("1 to 65535"))
+        #expect(error("my-agent", "70000").contains("1 to 65535"))
+        #expect(Address.parts("https://my-agent:8790") == ("my-agent", "8790"))
         #expect(Address.parts("https://100.64.0.1:9000") == ("100.64.0.1", "9000"))
     }
 

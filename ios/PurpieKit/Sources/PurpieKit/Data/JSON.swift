@@ -1,6 +1,6 @@
 import Foundation
 
-/// A JSON value that keeps the order of object keys (sealed request bodies must match Izmir's byte for byte).
+/// A JSON value that keeps the order of object keys (sealed request bodies must match the server's byte for byte).
 public enum JSON: Equatable, Sendable {
     case null // null
     case bool(Bool) // true or false

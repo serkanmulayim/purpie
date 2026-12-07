@@ -1,7 +1,7 @@
 import PurpieKit
 import SwiftUI
 
-/// Home: the selected Hermes's profiles; tap one for its chats, long-press one to rename or remove it.
+/// Home: the selected the agent's profiles; tap one for its chats, long-press one to rename or remove it.
 struct HomeScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
@@ -12,7 +12,7 @@ struct HomeScreen: View {
     var body: some View {
         let selected = model.servers.first { $0.id == model.selectedServerId } ?? model.servers.first
         VStack(spacing: 0) {
-            TopBar(title: { HermesPicker(selected: selected) }, actions: {
+            TopBar(title: { AgentPicker(selected: selected) }, actions: {
                 Button { model.go(.settings(back: .home)) } label: { Image(systemName: "gearshape").font(.title3).frame(width: 40, height: 40) }
                     .accessibilityLabel("Settings").accessibilityIdentifier("settings")
             })
@@ -75,7 +75,7 @@ struct HomeScreen: View {
 /// The rename and remove dialogs of a profile (Home's list and the Mac sidebar's profile row use them).
 struct ProfileDialogs: ViewModifier {
     @Environment(AppModel.self) private var model // app state
-    let serverId: String // the Hermes
+    let serverId: String // the agent
     @Binding var renaming: ProfileUi? // profile whose rename dialog is open
     @Binding var removing: ProfileUi? // profile whose remove dialog is open
     @Binding var newName: String // typed name
@@ -90,7 +90,7 @@ struct ProfileDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { renaming = nil }
             } message: {
-                Text("Saved on the Hermes machine: every paired device shows the new name within a minute.")
+                Text("Saved on the agent's machine: every paired device shows the new name within a minute.")
             }
             .alert("Remove \(removing?.name ?? "") from the app?",
                    isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
@@ -100,14 +100,14 @@ struct ProfileDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { removing = nil }
             } message: {
-                let setup = removing?.id == "default" ? "hermes izmir setup" : "hermes -p \(removing?.id ?? "") izmir setup"
-                Text("Hermes stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
-                     "Hermes machine. To bring it back, run there:\n\n\(setup)\nhermes gateway restart")
+                let setup = removing?.id == "default" ? "hermes sealish setup" : "hermes -p \(removing?.id ?? "") sealish setup"
+                Text("The agent stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
+                     "agent's machine. To bring it back with Hermes, run there:\n\n\(setup)\nhermes gateway restart")
             }
     }
 }
 
-/// One closable notice per Hermes whose pairing could use post-quantum cryptography now (AppModel.pqNotices), with
+/// One closable notice per the agent whose pairing could use post-quantum cryptography now (AppModel.pqNotices), with
 /// a button that opens the pair-again screen. Shown on Home and in Settings; it never blocks anything.
 struct PqNotices: View {
     @Environment(AppModel.self) private var model // app state
@@ -116,7 +116,7 @@ struct PqNotices: View {
     var body: some View {
         ForEach(model.pqNotices) { s in
             VStack(alignment: .leading, spacing: 4) {
-                // The name tells the notices apart when several Hermeses are paired.
+                // The name tells the notices apart when several agents are paired.
                 Text((model.servers.count > 1 ? "\(s.name): " : "") + PqNotice.text)
                     .font(.subheadline).foregroundStyle(c.text).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("pq-notice")
@@ -134,8 +134,8 @@ struct PqNotices: View {
     }
 }
 
-/// Top-bar title that opens a menu of paired Hermes deployments (and "Add a Hermes").
-struct HermesPicker: View {
+/// Top-bar title that opens a menu of paired agent deployments (and "Add an agent").
+struct AgentPicker: View {
     @Environment(AppModel.self) private var model // app state
     let selected: ServerUi? // shown now
 
@@ -148,7 +148,7 @@ struct HermesPicker: View {
                 }
             }
             Divider()
-            Button { model.go(.addServer()) } label: { Label("Add a Hermes", systemImage: "plus") }
+            Button { model.go(.addServer()) } label: { Label("Add an agent", systemImage: "plus") }
         } label: {
             HStack(spacing: 8) {
                 OnlineDot(online: selected?.online == true)
@@ -158,7 +158,7 @@ struct HermesPicker: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 4)
         }
-        .accessibilityLabel("Choose Hermes")
+        .accessibilityLabel("Choose agent")
     }
 }
 
@@ -174,22 +174,22 @@ struct Avatar: View {
     }
 }
 
-/// Shown when the Hermes has no profile with Izmir enabled: what to run on the Hermes machine.
+/// Shown when the agent has no profile with the server enabled: what to run on the agent's machine.
 struct ConfigureProfiles: View {
     @Environment(\.chat) private var c // colors
-    let server: ServerUi // the reachable Hermes
+    let server: ServerUi // the reachable the agent
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Configure Hermes for profiles").font(.title2.weight(.semibold))
-                Text("\(server.name) is reachable, but no profile serves the app yet. On the Hermes machine, enable Izmir " +
-                     "for each profile you want to chat with (they share one port), then restart the gateway:")
-                Text("hermes -p <profile> izmir setup\nhermes gateway restart\nhermes -p <profile> izmir status")
+                Text("Configure the agent for profiles").font(.title2.weight(.semibold))
+                Text("\(server.name) is reachable, but no profile serves the app yet. With Hermes, enable Sealish on the agent's " +
+                     "machine for each profile you want to chat with (they share one port), then restart the gateway:")
+                Text("hermes -p <profile> sealish setup\nhermes gateway restart\nhermes -p <profile> sealish status")
                     .font(.footnote.monospaced()).textSelection(.enabled).padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 12).fill(c.accentContainer.opacity(0.6)))
                 Text("A profile without its own copy of the plugin needs it first: install the plugin for that profile and run " +
-                     "`hermes -p <profile> plugins enable izmir`. Profiles appear here within a minute.")
+                     "`hermes -p <profile> plugins enable sealish`. Profiles appear here within a minute.")
                     .font(.footnote).foregroundStyle(c.secondary)
             }
             .foregroundStyle(c.text).padding(24)
@@ -197,17 +197,17 @@ struct ConfigureProfiles: View {
     }
 }
 
-/// Shown when the Hermes refused this device (revoked, or paired before a reset).
+/// Shown when the agent refused this device (revoked, or paired before a reset).
 struct PairAgain: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
-    let server: ServerUi // the refusing Hermes
+    let server: ServerUi // the refusing the agent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Pair again").font(.title2.weight(.semibold))
             Text("\(server.name) no longer accepts this device (it was revoked, or paired with an older version). Create a new " +
-                 "code on the Hermes machine with `hermes izmir pair` and pair again.")
+                 "code on the agent's machine (`hermes sealish pair` or `sealwing pair`) and pair again.")
             Button("Pair again") { model.go(.addServer(repairId: server.id)) }.buttonStyle(PrimaryButtonStyle())
         }
         .foregroundStyle(c.text).padding(24).frame(maxWidth: .infinity, alignment: .leading)
@@ -218,7 +218,7 @@ struct PairAgain: View {
 struct ConversationsScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
-    let serverId: String // the Hermes
+    let serverId: String // the agent
     let profile: String // the profile
     var sidebar = false // the Mac window's left column: no top bar, a search box, the open chat marked
     var selected: String? = nil // the chat open next to the sidebar
@@ -294,7 +294,7 @@ struct ConversationsScreen: View {
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
-            Text("“\(deleting?.title ?? "")” is deleted everywhere: its messages and files, Hermes's own session history for it, " +
+            Text("“\(deleting?.title ?? "")” is deleted everywhere: its messages and files, the agent's own session history for it, " +
                  "and the copy on every paired device. This cannot be undone.")
         }
     }

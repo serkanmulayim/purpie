@@ -11,9 +11,9 @@ public struct CachedProfile: Sendable {
 /// SQLite's "copy this text now" destructor.
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// Chats kept on the device exactly as Izmir sends them: titles and message bodies stay encrypted (envelopes), opened
+/// Chats kept on the device exactly as the server sends them: titles and message bodies stay encrypted (envelopes), opened
 /// only for display. Ids, times, senders and statuses are plain. Keeps the newest [limit] messages per conversation;
-/// older ones are fetched from Izmir again when needed. App-private storage, with iOS file protection.
+/// older ones are fetched from the server again when needed. App-private storage, with iOS file protection.
 public final class ChatCache: @unchecked Sendable {
     private var db: OpaquePointer? // the open database
     private let lock = NSLock() // one statement at a time (called from several tasks)
@@ -31,7 +31,7 @@ public final class ChatCache: @unchecked Sendable {
              "PRIMARY KEY (server, profile))")
         exec("CREATE TABLE IF NOT EXISTS profile (server TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, " +
              "position INTEGER NOT NULL, PRIMARY KEY (server, id))")
-        // Read markers: per conversation, Hermes's messages up to `until` (epoch seconds) are read; the row with
+        // Read markers: per conversation, the agent's messages up to `until` (epoch seconds) are read; the row with
         // conversation "" is the profile's baseline (everything before its first load on this device).
         exec("CREATE TABLE IF NOT EXISTS seen (server TEXT NOT NULL, profile TEXT NOT NULL, " +
              "conversation TEXT NOT NULL, until REAL NOT NULL, PRIMARY KEY (server, profile, conversation))")
@@ -118,7 +118,7 @@ public final class ChatCache: @unchecked Sendable {
         tx { exec("INSERT OR REPLACE INTO seen VALUES (?, ?, ?, ?)", [.text(server), .text(profile), .text(conversation), .real(until)]) }
     }
 
-    /// A server's profiles as last seen: (id, name), in Izmir's order.
+    /// A server's profiles as last seen: (id, name), in the server's order.
     public func profileList(server: String) -> [(String, String)] {
         read {
             var out: [(String, String)] = []

@@ -82,7 +82,7 @@ public final class SealingKey: @unchecked Sendable {
     /// The plain key of a device without the Enclave, created on first use.
     private func plain() throws -> Data {
         if let k = items.get(Self.plainAccount) { return k }
-        let k = IzmirCrypto.newKey()
+        let k = SsmpCrypto.newKey()
         try items.set(k, Self.plainAccount)
         return k
     }
@@ -91,15 +91,15 @@ public final class SealingKey: @unchecked Sendable {
     private func wrapped(_ enclave: Enclave) throws -> Data {
         if let blob = items.get(Self.wrappedAccount) {
             let (handle, ciphertext, sealed) = try Self.unpack(blob)
-            let wrap = IzmirCrypto.hkdf(try enclave.secret(handle, ciphertext), info: Self.wrapInfo)
-            return try IzmirCrypto.unseal(wrap, sealed, aad: Self.wrapInfo)
+            let wrap = SsmpCrypto.hkdf(try enclave.secret(handle, ciphertext), info: Self.wrapInfo)
+            return try SsmpCrypto.unseal(wrap, sealed, aad: Self.wrapInfo)
         }
         // A new key only when there is none: an item that is not readable now (before the first unlock) must not be
         // replaced, or everything sealed with it is lost.
         guard items.missing(Self.wrappedAccount) else { throw CryptoError("The keys cannot be read now.") }
-        let key = IzmirCrypto.newKey()
+        let key = SsmpCrypto.newKey()
         let made = try enclave.wrapNew()
-        let sealed = try IzmirCrypto.seal(IzmirCrypto.hkdf(made.secret, info: Self.wrapInfo), key, aad: Self.wrapInfo)
+        let sealed = try SsmpCrypto.seal(SsmpCrypto.hkdf(made.secret, info: Self.wrapInfo), key, aad: Self.wrapInfo)
         try items.set(Self.pack(made.handle, made.ciphertext, sealed), Self.wrappedAccount)
         return key
     }
@@ -126,8 +126,8 @@ public final class SealingKey: @unchecked Sendable {
             return "This device has no Secure Enclave (a Simulator): its keys are software keys in the Keychain."
         }
         return "This device's keys stay in the Secure Enclave: they sign every request and receive the encryption keys. " +
-            (wraps ? "The encryption keys from Hermes are saved encrypted under a key that only the Secure Enclave can open."
-                : "The encryption keys from Hermes are saved encrypted under a key in the Keychain.")
+            (wraps ? "The encryption keys from the agent are saved encrypted under a key that only the Secure Enclave can open."
+                : "The encryption keys from the agent are saved encrypted under a key in the Keychain.")
     }
 
     /// The Settings sentence for this device.
@@ -170,14 +170,14 @@ public enum Secrets {
     public static func dropEarlierKey() { keys.dropEarlier() }
 }
 
-/// A paired Hermes (one Izmir listener, any number of profiles) as saved on this device.
+/// A paired agent (one the server listener, any number of profiles) as saved on this device.
 public struct SavedServer: Codable, Equatable, Sendable {
     public let id: String // local id
     public var name: String // name shown in the app (given when pairing)
     public var url: String // base URL
     public var deviceId: String // this device's id on the server
     public var sealedKeys: String // device key name and KEKs (Keyring JSON) sealed with Secrets
-    public var tlsPin: String // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
+    public var tlsPin: String // SHA-256 of the server's TLS certificate, base64url (from the pairing QR)
     public var postQuantum: Bool? // true: this pairing is post-quantum; nil (saved before this field) or false: P-256
     public var pqNoticeClosed: String? // PqNotice.stamp under which the "pair again for PQC" notice was closed
     public var tlsProxy: Bool? // true: paired through an HTTPS proxy (its public certificate is checked, [tlsPin] is not used); nil or false: pinned
@@ -255,7 +255,7 @@ public final class Prefs: @unchecked Sendable {
         }
     }
 
-    /// The Hermes last selected on Home.
+    /// The agent last selected on Home.
     public var selectedServer: String? {
         get { store.string(forKey: "selected_server") }
         set { store.set(newValue, forKey: "selected_server") }
@@ -331,7 +331,7 @@ public final class Prefs: @unchecked Sendable {
     }
 }
 
-/// Downloaded files, kept in app-private storage exactly as Izmir sends them (encrypted), one folder per server. A plain
+/// Downloaded files, kept in app-private storage exactly as the server sends them (encrypted), one folder per server. A plain
 /// copy exists only briefly, in a private temporary folder, while it is opened, played or shared. Old files go after
 /// the "keep files" time, and the oldest when the total passes [maxBytes].
 public final class FileStore: @unchecked Sendable {

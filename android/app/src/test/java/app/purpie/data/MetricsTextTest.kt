@@ -6,7 +6,7 @@ import org.junit.Test
 
 /** Plain-language statistics rows. */
 class MetricsTextTest {
-    /** Metrics with every field set (the echo Hermes sample). */
+    /** Metrics with every field set (the echo the agent sample). */
     private val full = Metrics(replyTo = "u1", turnSeconds = 1.84, ttftSeconds = 0.35, contextTokens = 41_203,
         contextLength = 200_000, outputTokens = 820, reasoningTokens = 310, inputTokens = 3_100,
         cacheReadTokens = 38_000, apiCalls = 2, model = "test/echo-model")

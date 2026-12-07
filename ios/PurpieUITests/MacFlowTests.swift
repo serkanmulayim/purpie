@@ -23,7 +23,7 @@ final class MacFlowTests: EchoTestCase {
 
     /// Pair by pasting the pairing text only: the address is inside the code, so the address fields stay empty.
     private func pairByPasting() {
-        let field = wait(box("Pairing text (izmir1.…)"), 15, "the first start shows Add a Hermes")
+        let field = wait(box("Pairing text (ssmp1.…)"), 15, "the first start shows Add an agent")
         field.click()
         // Pasted, as a person does it (typing some 200 characters through this Mac's keyboard loses some when
         // anything else is typed meanwhile). The clipboard gets its text back afterwards.

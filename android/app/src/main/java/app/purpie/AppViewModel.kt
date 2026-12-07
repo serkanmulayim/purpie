@@ -43,8 +43,8 @@ import app.purpie.data.ServerChats
 import app.purpie.data.chatItemOf
 import app.purpie.net.ApiException
 import app.purpie.net.Command
-import app.purpie.net.IzmirApi
-import app.purpie.crypto.IzmirCrypto
+import app.purpie.net.SsmpApi
+import app.purpie.crypto.SsmpCrypto
 import app.purpie.crypto.KeyPlaces
 import app.purpie.crypto.KeystoreDeviceKeys
 import app.purpie.crypto.Keyring
@@ -64,10 +64,10 @@ import java.util.UUID
 
 /** Which screen is shown. */
 sealed interface Screen {
-    /** Home: the selected Hermes's profiles (a dropdown at the top switches Hermes). */
+    /** Home: the selected the agent's profiles (a dropdown at the top switches the agent). */
     data object Home : Screen
 
-    /** Pair a Hermes; with [repairId], pair an existing entry again (this phone was revoked). */
+    /** Pair an agent; with [repairId], pair an existing entry again (this phone was revoked). */
     data class AddServer(val repairId: String? = null) : Screen
 
     /** Conversations of one profile. */
@@ -83,7 +83,7 @@ sealed interface Screen {
     data class ServerSettings(val serverId: String, val back: Screen) : Screen
 }
 
-/** A Hermes profile served by a paired server. */
+/** An agent profile served by a paired server. */
 data class ProfileUi(
     val id: String, // id in URLs ("default" for the main profile)
     val name: String, // shown in the app
@@ -93,7 +93,7 @@ data class ProfileUi(
     val voice: Boolean = false, // offer voice messages (record button)
     val everOnline: Boolean = false, // reached at least once since the app started
     val downSince: Long? = null, // when it stopped answering after having answered (ms), null while fine
-    val restarting: Boolean = false, // Hermes said it is shutting down or restarting, and is not back yet
+    val restarting: Boolean = false, // the agent said it is shutting down or restarting, and is not back yet
     val backOnlineAt: Long = 0, // when it came back after being down or restarting (ms): "Back online" for a moment
 )
 
@@ -107,7 +107,7 @@ const val NTFY_SENT = "Sent. The ntfy app shows it in a moment."
 /** Start of the Settings line of a pairing without post-quantum cryptography. */
 private const val NO_PQC = "This pairing does not use post-quantum cryptography (PQC); it uses P-256."
 
-/** A paired server (one Hermes deployment) as the UI shows it. */
+/** A paired server (one agent deployment) as the UI shows it. */
 data class ServerUi(
     val id: String, // local id
     val name: String, // name given when pairing
@@ -116,37 +116,37 @@ data class ServerUi(
     val problem: String? = null, // why it is offline, if known
     val unauthorized: Boolean = false, // the server refused this phone (revoked): pair again
     val notice: String? = null, // a warning that keeps it working (e.g. update the app soon)
-    val profiles: List<ProfileUi> = emptyList(), // profiles that run Izmir
+    val profiles: List<ProfileUi> = emptyList(), // profiles that run the server
     val postQuantum: Boolean = false, // this pairing is post-quantum
-    val pqOffered: Boolean = false, // this Hermes pairs in post-quantum mode (from its health answer)
+    val pqOffered: Boolean = false, // this agent pairs in post-quantum mode (from its health answer)
     val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
-    val ntfy: Boolean = false, // this Hermes has notifications through ntfy on (experimental)
+    val ntfy: Boolean = false, // this agent has notifications through ntfy on (experimental)
     val tlsProxy: Boolean = false, // paired through an HTTPS proxy: its public certificate is checked, no pin
 ) {
-    /** The Settings line about which HTTPS certificate this phone accepts for this Hermes. */
+    /** The Settings line about which HTTPS certificate this phone accepts for this agent. */
     fun httpsLine(): String = if (tlsProxy) HTTPS_PROXY else HTTPS_PINNED
 
     /** The Settings line about post-quantum cryptography (PQC) in this pairing; [sdk]: this phone's API level. */
     fun postQuantumLine(sdk: Int): String = when {
         postQuantum -> "This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256."
-        sdk < IzmirCrypto.PQ_MIN_SDK -> "$NO_PQC This phone does not support PQC (it needs Android 17 or newer)."
-        pqOffered -> "$NO_PQC This phone and this Hermes support PQC: tap Pair again to use it."
-        else -> "$NO_PQC This Hermes does not support PQC (`hermes izmir status` on the Hermes machine says why)."
+        sdk < SsmpCrypto.PQ_MIN_SDK -> "$NO_PQC This phone does not support PQC (it needs Android 17 or newer)."
+        pqOffered -> "$NO_PQC This phone and this agent support PQC: tap Pair again to use it."
+        else -> "$NO_PQC This agent does not support PQC (with Hermes, `hermes sealish status` on its machine says why)."
     }
 
     /** Whether to suggest pairing again for PQC ([app.purpie.data.PqNotice]); [sdk]: this phone's API level. */
     fun pqNotice(sdk: Int, appVersion: String): Boolean = app.purpie.data.PqNotice.shown(
-        phoneSupports = sdk >= IzmirCrypto.PQ_MIN_SDK, pairingUsesPqc = postQuantum, hermesOffers = pqOffered,
+        phoneSupports = sdk >= SsmpCrypto.PQ_MIN_SDK, pairingUsesPqc = postQuantum, agentOffers = pqOffered,
         closedStamp = pqNoticeClosed, stamp = app.purpie.data.PqNotice.stamp(appVersion, sdk))
 
     /** One profile by id. */
     fun profile(id: String): ProfileUi? = profiles.firstOrNull { it.id == id }
 }
 
-/** One Hermes's ntfy subscription as Settings shows it. */
+/** One the agent's ntfy subscription as Settings shows it. */
 data class NtfyUi(
-    val serverId: String, // the Hermes's local id
-    val server: String, // the Hermes's name
+    val serverId: String, // the agent's local id
+    val server: String, // the agent's name
     val subscription: NtfySubscription, // what the ntfy app subscribes to (this phone's own topic)
     val test: String? = null, // result of the last "Send a test notification"; null before one
 )
@@ -156,11 +156,11 @@ data class UiState(
     val screen: Screen = Screen.Home, // current screen
     val loaded: Boolean = false, // saved servers read
     val servers: List<ServerUi> = emptyList(), // paired servers
-    val selectedServerId: String? = null, // Hermes shown on Home (remembered)
+    val selectedServerId: String? = null, // the agent shown on Home (remembered)
     val notify: NotifyPrefs = NotifyPrefs(), // notification choices (used once push exists)
     val palette: ChatPalette = ChatPalette.DARK, // the app's color design
     val chats: Map<String, ServerChats> = emptyMap(), // chatKey(server, profile) → its conversations and messages
-    val typing: Map<String, Set<String>> = emptyMap(), // chatKey(server, profile) → conversations where Hermes types
+    val typing: Map<String, Set<String>> = emptyMap(), // chatKey(server, profile) → conversations where the agent types
     val busy: Boolean = false, // long operation running
     val error: String? = null, // last error to show
     val connectionTest: String? = null, // result of the last "Test connection"
@@ -171,37 +171,37 @@ data class UiState(
     val olderDone: Set<String> = emptySet(), // "server/profile/conversation" whose oldest message is loaded
     val seen: Map<String, Map<String, Double>> = emptyMap(), // chatKey → read markers (conversation → up to; "" baseline)
     val playing: String? = null, // id of the voice message playing now
-    val notice: String? = null, // a passing notice from Hermes (e.g. "restarting"), shown as a banner until closed
-    val unanswered: Set<String> = emptySet(), // "server/profile/conversation" whose last message Hermes went down on
-    val ntfy: List<NtfyUi>? = null, // what the ntfy app subscribes to, per Hermes (Settings); null until read
+    val notice: String? = null, // a passing notice from the agent (e.g. "restarting"), shown as a banner until closed
+    val unanswered: Set<String> = emptySet(), // "server/profile/conversation" whose last message the agent went down on
+    val ntfy: List<NtfyUi>? = null, // what the ntfy app subscribes to, per the agent (Settings); null until read
 ) {
-    /** Unread messages from Hermes in one conversation. */
+    /** Unread messages from the agent in one conversation. */
     fun unread(serverId: String, profile: String, conversationId: String): Int {
         val key = chatKey(serverId, profile)
         return chats[key]?.unread(conversationId, seen[key].orEmpty()) ?: 0
     }
 
-    /** Unread messages from Hermes in a whole profile. */
+    /** Unread messages from the agent in a whole profile. */
     fun unreadTotal(serverId: String, profile: String): Int {
         val key = chatKey(serverId, profile)
         return chats[key]?.unreadTotal(seen[key].orEmpty()) ?: 0
     }
 }
 
-/** Milliseconds given to revoking this phone's entry on Izmir before its keys are deleted (the Hermes may be unreachable). */
+/** Milliseconds given to revoking this phone's entry on the server before its keys are deleted (the agent may be unreachable). */
 private const val OLD_ENTRY_WAIT_MS = 8_000L
 
-/** Settings line for a Hermes reached directly or through a forwarder: only its own certificate is accepted. */
-const val HTTPS_PINNED = "HTTPS: this phone accepts only Izmir's own certificate, the one named in the pairing code."
+/** Settings line for an agent reached directly or through a forwarder: only its own certificate is accepted. */
+const val HTTPS_PINNED = "HTTPS: this phone accepts only the agent's own certificate, the one named in the pairing code."
 
-/** Settings line for a Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way. */
+/** Settings line for an agent reached through an HTTPS proxy: the proxy's certificate is checked the public way. */
 const val HTTPS_PROXY = "HTTPS through a proxy: this phone checks the proxy's certificate against public certificate " +
-    "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this phone and Izmir, and signed."
+    "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this phone and the agent, and signed."
 
 /** Notices older than this (seconds) are not shown: they would arrive after the fact. */
 const val NOTICE_FRESH_S = 600.0
 
-/** Largest file the app uploads (Izmir accepts up to 25 MB). */
+/** Largest file the app uploads (the server accepts up to 25 MB). */
 const val MAX_FILE_BYTES = 25 * 1024 * 1024
 
 /** Name, type and bytes of a file picked with the system picker; null if it cannot be read. */
@@ -240,10 +240,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state // observed by the UI
 
     private var saved: List<SavedServer> = emptyList() // servers as stored
-    private val apis = mutableMapOf<String, IzmirApi>() // server id → client
+    private val apis = mutableMapOf<String, SsmpApi>() // server id → client
     private val ntfyCleared = java.util.Collections.synchronizedSet(mutableSetOf<String>()) // servers told "ntfy off" in this run
     private val cursors = mutableMapOf<String, Long>() // chatKey → sync cursor
-    private val boots = mutableMapOf<String, String>() // chatKey → Izmir's boot id at the last sync (a change = restart)
+    private val boots = mutableMapOf<String, String>() // chatKey → the server's boot id at the last sync (a change = restart)
     private val serverJobs = mutableMapOf<String, Job>() // server id → profile-list loop
     private val profileJobs = mutableMapOf<String, Job>() // chatKey → sync loop
     private var outbox: List<OutboxItem> = emptyList() // unsent messages
@@ -296,10 +296,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A client for a saved server at [url] with its keys and pinned certificate; null if unreadable. */
-    private fun makeApi(server: SavedServer, url: String): IzmirApi? =
+    private fun makeApi(server: SavedServer, url: String): SsmpApi? =
         apiFor(server, url, onKeysChanged = { ring -> saveKeys(server.id, ring) })
 
-    /** Persist a server's keyring after new KEKs arrived (a rotation on the Hermes machine). */
+    /** Persist a server's keyring after new KEKs arrived (a rotation on the agent's machine). */
     private fun saveKeys(serverId: String, ring: Keyring) {
         viewModelScope.launch {
             saved = saved.map { if (it.id == serverId) it.copy(sealedKeys = Secrets.seal(ring.toJson())) else it }
@@ -353,7 +353,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** First start of a profile on this phone (or after Clear cache): the latest cursor, the conversation list and
      *  the latest page of each chat, instead of replaying the whole history. */
-    private suspend fun freshStart(serverId: String, profile: String, api: IzmirApi): Long {
+    private suspend fun freshStart(serverId: String, profile: String, api: SsmpApi): Long {
         val latest = api.syncRaw(profile, -1, 0)["cursor"]!!.jsonPrimitive.long
         var before = ""
         val conversations = mutableListOf<JsonObject>()
@@ -391,8 +391,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setSeen(serverId, profile, "", chats?.conversations?.keys?.maxOfOrNull { chats.newest(it) } ?: 0.0)
     }
 
-    /** Hermes's restart and shutdown notices: the newest recent one becomes a banner (never a chat message) and sets the
-     *  profile's status; returns true when it says Hermes is going down. */
+    /** the agent's restart and shutdown notices: the newest recent one becomes a banner (never a chat message) and sets the
+     *  profile's status; returns true when it says the agent is going down. */
     private fun showNotices(serverId: String, profile: String, events: List<app.purpie.net.Event>): Boolean {
         val now = System.currentTimeMillis() / 1000.0
         val newest = events.filter { it.kind == "notice" }.lastOrNull { e ->
@@ -400,7 +400,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             now - at < NOTICE_FRESH_S
         } ?: return false
         val text = newest.data["text"]?.jsonPrimitive?.contentOrNull ?: return false
-        // "down": Hermes is stopping or restarting (older Izmir sends no kind: its down notices start with ⚠️).
+        // "down": the agent is stopping or restarting (older the server sends no kind: its down notices start with ⚠️).
         val down = (newest.data["kind"]?.jsonPrimitive?.contentOrNull ?: if (text.startsWith("⚠")) "down" else "online") == "down"
         if (down) profileRestarting(serverId, profile) else profileOnline(serverId, profile, back = true)
         val server = _state.value.servers.firstOrNull { it.id == serverId }
@@ -411,7 +411,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A profile answered: clear its down state; after being down or restarting, show "Back online" for a moment.
      *  While restarting, an answer before any failure is the old gateway finishing its last requests: it stays
-     *  "restarting" unless [back] (Hermes said it is back). */
+     *  "restarting" unless [back] (the agent said it is back). */
     private fun profileOnline(serverId: String, profile: String, back: Boolean = false) = updateProfile(serverId, profile) { p ->
         if (p.restarting && p.online && !back) return@updateProfile p.copy(problem = null)
         val wasDown = p.restarting || p.downSince != null
@@ -419,14 +419,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             backOnlineAt = if (wasDown) System.currentTimeMillis() else p.backOnlineAt)
     }
 
-    /** Hermes said it is going down: mark the profile restarting, and each chat whose last message (yours) has
+    /** the agent said it is going down: mark the profile restarting, and each chat whose last message (yours) has
      *  no reply yet, since that turn is interrupted. */
     private fun profileRestarting(serverId: String, profile: String) {
         updateProfile(serverId, profile) { it.copy(restarting = true, downSince = it.downSince ?: System.currentTimeMillis()) }
         markInterrupted(serverId, profile)
     }
 
-    /** Hermes went down: each chat whose last message (yours) has no finished turn was cut off. */
+    /** the agent went down: each chat whose last message (yours) has no finished turn was cut off. */
     private fun markInterrupted(serverId: String, profile: String) {
         val chats = _state.value.chats[chatKey(serverId, profile)] ?: return
         val waiting = chats.conversations.keys.filter { conv -> app.purpie.data.unansweredTurn(chats.itemsOf(conv)) != null }
@@ -450,7 +450,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { cache.markSeen(serverId, profile, conversationId, until) }
     }
 
-    /** The chat is on screen: everything Hermes has sent in it so far is read. */
+    /** The chat is on screen: everything the agent has sent in it so far is read. */
     fun markRead(serverId: String, profile: String, conversationId: String) {
         val key = chatKey(serverId, profile)
         val newest = _state.value.chats[key]?.newest(conversationId) ?: return
@@ -508,7 +508,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Delete every chat stored on the phone; they are fetched again from Hermes (the latest pages). */
+    /** Delete every chat stored on the phone; they are fetched again from the agent (the latest pages). */
     fun clearCache() = task {
         withContext(Dispatchers.IO) { cache.clear(); files.clear() }
         cursors.clear()
@@ -520,7 +520,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Delete what this phone holds for one server: cached chats, unsent texts, sync positions, its notifications. */
     private suspend fun dropServerData(serverId: String) {
         withContext(Dispatchers.IO) { cache.deleteServer(serverId); files.deleteServer(serverId) }
-        // Unsent texts too: after "Pair again" this id may belong to another Hermes, which must not get them.
+        // Unsent texts too: after "Pair again" this id may belong to another the agent, which must not get them.
         outboxLock.withLock {
             outbox = outbox.filterNot { it.serverId == serverId }
             prefs.saveOutbox(outbox)
@@ -538,10 +538,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s -> s.copy(chats = s.chats + (key to change(s.chats[key] ?: ServerChats()))) }
     }
 
-    /** The certificate pin of a paired server (to test a new address against the same Izmir). */
-    fun pinOf(serverId: String): ByteArray? = saved.firstOrNull { it.id == serverId }?.let { IzmirCrypto.b64d(it.tlsPin) }
+    /** The certificate pin of a paired server (to test a new address against the same the server). */
+    fun pinOf(serverId: String): ByteArray? = saved.firstOrNull { it.id == serverId }?.let { SsmpCrypto.b64d(it.tlsPin) }
 
-    /** Whether a saved Hermes was paired through an HTTPS proxy (its public certificate is checked, no pin). */
+    /** Whether a saved the agent was paired through an HTTPS proxy (its public certificate is checked, no pin). */
     fun proxyOf(serverId: String): Boolean = saved.firstOrNull { it.id == serverId }?.tlsProxy == true
 
     /** Show an error message. */
@@ -582,9 +582,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Turn this phone's ntfy notifications on at every reachable Hermes that has them (Settings → Notify through
-     * ntfy) and show what the ntfy app subscribes to: one row per Hermes, each with this phone's own topic there.
-     * A Hermes without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
+     * Turn this phone's ntfy notifications on at every reachable the agent that has them (Settings → Notify through
+     * ntfy) and show what the ntfy app subscribes to: one row per the agent, each with this phone's own topic there.
+     * An agent without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
      * the same topics, so this is also how Settings reads them.
      */
     fun loadNtfy() {
@@ -603,7 +603,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The switch went off: every reachable Hermes forgets this phone's topic, and Settings shows none. */
+    /** The switch went off: every reachable the agent forgets this phone's topic, and Settings shows none. */
     private suspend fun ntfyOff() {
         _state.update { it.copy(ntfy = null) }
         ntfyCleared.clear()
@@ -611,8 +611,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * With the switch off, tell one Hermes that has ntfy on to forget this phone's topic: once per app run, so a
-     * Hermes that was unreachable when the switch went off is told the next time it answers.
+     * With the switch off, tell one agent that has ntfy on to forget this phone's topic: once per app run, so a
+     * the agent that was unreachable when the switch went off is told the next time it answers.
      */
     private fun clearNtfy(serverId: String) {
         if (_state.value.notify.ntfy || !_state.value.loaded) return
@@ -623,14 +623,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Ask one Hermes to post the normal notification to this phone's topic now, and show what it answered. */
+    /** Ask one agent to post the normal notification to this phone's topic now, and show what it answered. */
     fun testNtfy(serverId: String) {
         val api = apis[serverId] ?: return
         viewModelScope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching { api.notificationsTest() }.fold(
-                    { if (it.sent) NTFY_SENT else "Not sent: " + it.problem.ifEmpty { "Hermes gave no reason" } + "." },
-                    { "Not sent: " + (it.message ?: "Hermes did not answer") })
+                    { if (it.sent) NTFY_SENT else "Not sent: " + it.problem.ifEmpty { "The agent gave no reason" } + "." },
+                    { "Not sent: " + (it.message ?: "The agent did not answer") })
             }
             _state.update { s -> s.copy(ntfy = s.ntfy?.map { if (it.serverId == serverId) it.copy(test = text) else it }) }
         }
@@ -641,7 +641,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (saved.any { it.id == serverId }) go(Screen.Chat(serverId, profile, conversationId))
     }
 
-    /** Show another Hermes on Home and remember it. */
+    /** Show another the agent on Home and remember it. */
     fun selectServer(serverId: String) {
         _state.update { it.copy(selectedServerId = serverId, screen = Screen.Home) }
         viewModelScope.launch { prefs.saveSelectedServer(serverId) }
@@ -695,8 +695,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // -- pairing and server settings --------------------------------------------------
 
     /**
-     * Check that [host]:[port] answers as the Izmir whose certificate is [pin] (from the pairing QR, or the paired
-     * server's), or with [proxy] as an Izmir behind an HTTPS proxy; result goes to [UiState.connectionTest].
+     * Check that [host]:[port] answers as the agent whose certificate is [pin] (from the pairing QR, or the paired
+     * server's), or with [proxy] as an agent behind an HTTPS proxy; result goes to [UiState.connectionTest].
      */
     fun testConnection(host: String, port: String, pin: ByteArray?, salt: ByteArray? = null, passphrase: String = "",
                        proxy: Boolean = false) {
@@ -706,15 +706,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (salt != null && passphrase.isBlank()) {
-                _state.update { it.copy(connectionTest = "✗ This Hermes has a pairing passphrase: enter it first.") }
+                _state.update { it.copy(connectionTest = "✗ This agent has a pairing passphrase: enter it first.") }
                 return@launch
             }
             _state.update { it.copy(connectionTest = "Testing…") }
-            val token = salt?.let { withContext(Dispatchers.Default) { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, it)) } }
+            val token = salt?.let { withContext(Dispatchers.Default) { SsmpCrypto.apiToken(SsmpCrypto.passphraseKey(passphrase, it)) } }
             val text = Address.url(host, port).fold(
                 onSuccess = { clean ->
-                    runCatching { IzmirApi(clean, null, http = IzmirApi.client(pin, proxy), token = token).health() }.fold(
-                        onSuccess = { (ms, compat) -> "✓ Izmir server reachable ($ms ms)" +
+                    runCatching { SsmpApi(clean, null, http = SsmpApi.client(pin, proxy), token = token).health() }.fold(
+                        onSuccess = { (ms, compat) -> "✓ Agent reachable ($ms ms)" +
                             (compat.notice?.let { "\n⚠ $it" } ?: "") },
                         onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
                 },
@@ -724,47 +724,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Pair with a pairing text (QR content from `hermes izmir pair`), or pair [repairId] again; selects it. The
-     * address comes from the QR unless [host] is filled in (the QR has none when Izmir does not know it).
-     * [passphrase]: typed by the user when the QR says this Izmir has a pairing passphrase.
+     * Pair with a pairing text (QR content from `hermes sealish pair`), or pair [repairId] again; selects it. The
+     * address comes from the QR unless [host] is filled in (the QR has none when the server does not know it).
+     * [passphrase]: typed by the user when the QR says this agent has a pairing passphrase.
      */
     fun pair(pairingText: String, host: String, port: String, name: String, repairId: String? = null,
              passphrase: String = "") = task {
-        val pairing = IzmirCrypto.parsePairing(pairingText)
+        val pairing = SsmpCrypto.parsePairing(pairingText)
         val psk = pairing.salt?.let { salt ->
-            if (passphrase.isBlank()) throw IllegalArgumentException("This Hermes has a pairing passphrase: enter it, then tap Pair.")
-            withContext(Dispatchers.Default) { IzmirCrypto.passphraseKey(passphrase, salt) }
+            if (passphrase.isBlank()) throw IllegalArgumentException("This agent has a pairing passphrase: enter it, then tap Pair.")
+            withContext(Dispatchers.Default) { SsmpCrypto.passphraseKey(passphrase, salt) }
         } ?: ByteArray(0)
         val clean = (if (host.isNotBlank()) Address.url(host, port) else if (pairing.address.isNotBlank())
             Address.url(pairing.address, Address.defaultPort(pairing.proxy))
-        else Result.failure(IllegalArgumentException("This code has no address: enter the Hermes machine's address."))
+        else Result.failure(IllegalArgumentException("This code has no address: enter the agent's address."))
             ).getOrThrow()
         // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
-        val client = IzmirApi.client(pairing.tlsPin, pairing.proxy)
-        val token = pairing.salt?.let { IzmirCrypto.apiToken(psk) } // lets this phone through before it is paired
-        IzmirApi(clean, http = client, token = token).health()
-        // Post-quantum when Izmir offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
-        val postQuantum = pairing.pqFingerprint != null && TestHooks.sdkInt() >= IzmirCrypto.PQ_MIN_SDK
+        val client = SsmpApi.client(pairing.tlsPin, pairing.proxy)
+        val token = pairing.salt?.let { SsmpCrypto.apiToken(psk) } // lets this phone through before it is paired
+        SsmpApi(clean, http = client, token = token).health()
+        // Post-quantum when the server offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
+        val postQuantum = pairing.pqFingerprint != null && TestHooks.sdkInt() >= SsmpCrypto.PQ_MIN_SDK
         val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID(), postQuantum) // new hardware-held keys
         val paired = try {
-            IzmirApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
-                IzmirCrypto.capabilities(TestHooks.sdkInt()))
+            SsmpApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
+                SsmpCrypto.capabilities(TestHooks.sdkInt()))
         } catch (e: Exception) {
             device.delete()
             throw e
         }
         val old = saved.firstOrNull { it.id == repairId }
-        val label = name.trim().ifEmpty { old?.name ?: runCatching { URI(clean).host }.getOrNull() ?: "Hermes" }
+        val label = name.trim().ifEmpty { old?.name ?: runCatching { URI(clean).host }.getOrNull() ?: "Agent" }
         val server = SavedServer(old?.id ?: UUID.randomUUID().toString(), label, clean, paired.deviceId,
-            Secrets.seal(paired.keyring.toJson()), IzmirCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null,
+            Secrets.seal(paired.keyring.toJson()), SsmpCrypto.b64e(pairing.tlsPin), paired.keyring.pq, device.dsaSeed != null,
             tlsProxy = pairing.proxy)
         if (old != null) {
             stopServer(old.id)
-            // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry paired
-            // with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes izmir revoke`.
+            // Best effort, while the old keys still sign: the server revokes the old entry. Left there, an entry paired
+            // with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes sealish revoke`.
             apis[old.id]?.let { revokeEntry(it) }
             deleteDeviceKeys(old)
-            dropServerData(old.id) // a new pairing starts from Hermes again
+            dropServerData(old.id) // a new pairing starts from the agent again
         }
         saved = saved.filterNot { it.id == server.id } + server
         prefs.saveServers(saved)
@@ -777,13 +777,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (foreground) startSync(server.id)
     }
 
-    /** Move a paired server to another address (same Hermes, same keys). */
+    /** Move a paired server to another address (same the agent, same keys). */
     fun saveServerConnection(serverId: String, host: String, port: String) = task {
         val clean = Address.url(host, port).getOrThrow()
         val server = saved.first { it.id == serverId }
         val moved = makeApi(server, clean) ?: throw IllegalStateException("Keys lost; pair again.")
         runCatching { moved.profiles() }.onFailure { e ->
-            throw IllegalStateException("Not saved: your Izmir does not answer at $clean (${e.message}).")
+            throw IllegalStateException("Not saved: your agent does not answer at $clean (${e.message}).")
         }
         saved = saved.map { if (it.id == serverId) it.copy(url = clean) else it }
         prefs.saveServers(saved)
@@ -793,7 +793,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (foreground) startSync(serverId)
     }
 
-    /** Close the "pair again for PQC" notice of one Hermes: it stays away until the app or the system is updated. */
+    /** Close the "pair again for PQC" notice of one agent: it stays away until the app or the system is updated. */
     fun closePqNotice(serverId: String) = task {
         val stamp = app.purpie.data.PqNotice.stamp(BuildConfig.VERSION_NAME, TestHooks.sdkInt())
         saved = saved.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }
@@ -801,18 +801,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s -> s.copy(servers = s.servers.map { if (it.id == serverId) it.copy(pqNoticeClosed = stamp) else it }) }
     }
 
-    /** Ask Izmir to revoke this phone's entry and wait at most [OLD_ENTRY_WAIT_MS] for it (best effort). */
-    private suspend fun revokeEntry(api: IzmirApi) {
+    /** Ask the server to revoke this phone's entry and wait at most [OLD_ENTRY_WAIT_MS] for it (best effort). */
+    private suspend fun revokeEntry(api: SsmpApi) {
         // Its own job: the HTTP call blocks and cannot be cancelled, so only the waiting is limited.
         val job = viewModelScope.launch(Dispatchers.IO) { runCatching { api.revokeSelf() } }
         withTimeoutOrNull(OLD_ENTRY_WAIT_MS) { job.join() }
     }
 
-    /** Forget a server on this phone; its entry on Izmir is revoked too when the Hermes can be reached. */
+    /** Forget a server on this phone; its entry on the server is revoked too when the agent can be reached. */
     fun forgetServer(serverId: String) = task {
         stopServer(serverId)
-        // Best effort, while the keys still sign: Izmir revokes this phone's entry (its ntfy topic goes with it), so
-        // nothing usable stays behind. Limited in time: the Hermes may be unreachable, and forgetting must not wait.
+        // Best effort, while the keys still sign: the server revokes this phone's entry (its ntfy topic goes with it), so
+        // nothing usable stays behind. Limited in time: the agent may be unreachable, and forgetting must not wait.
         apis[serverId]?.let { revokeEntry(it) }
         saved.firstOrNull { it.id == serverId }?.let(::deleteDeviceKeys)
         dropServerData(serverId)
@@ -896,7 +896,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Send a recorded voice message (Ogg Opus); Hermes transcribes it with its speech-to-text. */
+    /** Send a recorded voice message (Ogg Opus); the agent transcribes it with its speech-to-text. */
     fun sendVoice(serverId: String, profile: String, conversationId: String, bytes: ByteArray) {
         val id = UUID.randomUUID().toString().replace("-", "")
         viewModelScope.launch {
@@ -904,7 +904,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Upload a file's bytes and send the message that names it; shown as "sending" until Izmir confirms. */
+    /** Upload a file's bytes and send the message that names it; shown as "sending" until the server confirms. */
     private suspend fun sendBytes(serverId: String, profile: String, conversationId: String, id: String, name: String,
                                   mime: String, bytes: ByteArray, caption: String, voice: Boolean) {
         val local = ChatItem(id, conversationId, true, "file", if (voice) "🎤 Voice message" else "📎 $name",
@@ -961,13 +961,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Download a file of a message, decrypt it on the phone and save it to Downloads/Purpie. */
     /** A file's plain bytes: from the encrypted copy on the phone, or downloaded (and kept) first. */
     private suspend fun fileBytes(serverId: String, profile: String, file: FileRef): ByteArray {
-        val api = apis[serverId] ?: throw IllegalStateException("This Hermes is not paired.")
+        val api = apis[serverId] ?: throw IllegalStateException("This agent is not paired.")
         if (file.fileId.isEmpty() || file.key.isEmpty()) throw IllegalStateException("This file is not sent yet.")
-        val key = IzmirCrypto.b64d(file.key)
+        val key = SsmpCrypto.b64d(file.key)
         val kept = withContext(Dispatchers.IO) { files.cached(serverId, file.fileId) }
-        if (kept != null) return withContext(Dispatchers.Default) { IzmirCrypto.unsealFile(key, file.fileId, kept) }
+        if (kept != null) return withContext(Dispatchers.Default) { SsmpCrypto.unsealFile(key, file.fileId, kept) }
         val blob = api.downloadSealed(profile, file.fileId)
-        val plain = withContext(Dispatchers.Default) { IzmirCrypto.unsealFile(key, file.fileId, blob) } // checked first
+        val plain = withContext(Dispatchers.Default) { SsmpCrypto.unsealFile(key, file.fileId, blob) } // checked first
         withContext(Dispatchers.IO) { files.keep(serverId, file.fileId, blob); files.prune(_state.value.keepFiles) }
         return plain
     }
@@ -1025,7 +1025,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Answer a card (approval, question, setting, model, confirmation); it closes when Hermes accepts the answer. */
+    /** Answer a card (approval, question, setting, model, confirmation); it closes when the agent accepts the answer. */
     fun answerCard(serverId: String, profile: String, item: ChatItem, value: String) = task {
         val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
         try {
@@ -1037,7 +1037,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Rename a profile on the Hermes machine: every paired device shows the new name within a minute. */
+    /** Rename a profile on the agent's machine: every paired device shows the new name within a minute. */
     fun renameProfile(serverId: String, profile: String, name: String) = task {
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Enter a name for the profile." }
@@ -1046,14 +1046,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         applyProfiles(serverId, api.profiles())
     }
 
-    /** Stop serving a profile to every paired device (its chats stay on the Hermes machine). */
+    /** Stop serving a profile to every paired device (its chats stay on the agent's machine). */
     fun removeProfile(serverId: String, profile: String) = task {
         val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
         api.removeProfile(profile)
         applyProfiles(serverId, api.profiles())
     }
 
-    /** Rename a conversation (on the Hermes machine; other phones get it through sync). */
+    /** Rename a conversation (on the agent's machine; other phones get it through sync). */
     fun renameConversation(serverId: String, profile: String, conversationId: String, title: String) = task {
         val clean = title.trim()
         require(clean.isNotEmpty()) { "Enter a name for the chat." }
@@ -1065,7 +1065,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Delete a conversation on the Hermes machine and here (unsent messages for it are dropped too). */
+    /** Delete a conversation on the agent's machine and here (unsent messages for it are dropped too). */
     fun deleteConversation(serverId: String, profile: String, conversationId: String) = task {
         val api = apis[serverId] ?: throw IllegalStateException("Server not paired.")
         try {
@@ -1139,7 +1139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         while (viewModelScope.isActive) {
             val api = apis[serverId] ?: return
             try {
-                val health = api.healthInfo() // throws when this app and that Izmir cannot talk
+                val health = api.healthInfo() // throws when this app and that the server cannot talk
                 applyProfiles(serverId, api.profiles())
                 updateServer(serverId) { it.copy(online = true, problem = null, unauthorized = false,
                     notice = health.compat.notice, pqOffered = health.postQuantum) }
@@ -1157,7 +1157,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fresh = false
                 val problem = if (e is ApiException) e.message else "Not reachable: ${e.message ?: e.javaClass.simpleName}"
-                val rejected = api.revoked(e) // only Izmir's signed "revoked" for this phone; other 401s are retried
+                val rejected = api.revoked(e) // only the server's signed "revoked" for this phone; other 401s are retried
                 updateServer(serverId) { s -> s.copy(online = false, problem = problem, unauthorized = rejected,
                     profiles = s.profiles.map { it.offline(problem) }) }
                 if (rejected) {
@@ -1221,7 +1221,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updateChats(serverId, profile) { it.apply(out.events) }
                 val goingDown = showNotices(serverId, profile, out.events)
                 _state.update { s -> s.copy(typing = s.typing + (key to out.typing.toSet())) }
-                // A new boot id: Izmir (and the gateway) restarted and is back, whatever notices got through.
+                // A new boot id: the server (and the gateway) restarted and is back, whatever notices got through.
                 val restarted = out.boot.isNotEmpty() && boots[key]?.let { it != out.boot } == true
                 if (out.boot.isNotEmpty()) boots[key] = out.boot
                 if (restarted) markInterrupted(serverId, profile)

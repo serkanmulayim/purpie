@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// This device's keys for one paired Hermes: KEKs are locked to the key-agreement key, every call is signed with the
+/// This device's keys for one paired agent: KEKs are locked to the key-agreement key, every call is signed with the
 /// signing key. A post-quantum pairing has two more: an ML-KEM-1024 key (KEKs are locked to both key-agreement keys)
 /// and an ML-DSA-87 key (every call carries both signatures).
 ///
@@ -21,7 +21,7 @@ public protocol DeviceKeys: Sendable {
     /// Public signing key, uncompressed (sent at pairing).
     var signPublic: Data { get }
 
-    /// ECDH secret with [peer] (Izmir's one-time key) using the key-agreement key.
+    /// ECDH secret with [peer] (the server's one-time key) using the key-agreement key.
     func agree(_ peer: P256.KeyAgreement.PublicKey) throws -> Data
 
     /// DER ECDSA-P256-SHA256 signature of [data] with the signing key.
@@ -33,7 +33,7 @@ public protocol DeviceKeys: Sendable {
     /// Public ML-DSA-87 key (2592 bytes, sent at pairing); nil for a P-256 pairing.
     var dsaPublic: Data? { get }
 
-    /// The secret inside an ML-KEM ciphertext from Izmir (post-quantum pairings only).
+    /// The secret inside an ML-KEM ciphertext from the server (post-quantum pairings only).
     func decapsulate(_ ciphertext: Data) throws -> Data
 
     /// ML-DSA-87 signature of [data] with the post-quantum signing key (post-quantum pairings only).
@@ -94,7 +94,7 @@ public struct SoftwareDeviceKeys: DeviceKeys {
 
     public var agreePublic: Data { agreeKey.publicKey.x963Representation }
     public var signPublic: Data { signKey.publicKey.x963Representation }
-    public func agree(_ peer: P256.KeyAgreement.PublicKey) throws -> Data { try IzmirCrypto.ecdh(agreeKey, peer) }
+    public func agree(_ peer: P256.KeyAgreement.PublicKey) throws -> Data { try SsmpCrypto.ecdh(agreeKey, peer) }
     public func sign(_ data: Data) throws -> Data { try signKey.signature(for: data).derRepresentation }
     public func delete() {}
 }
@@ -250,7 +250,7 @@ public struct EnclaveDeviceKeys: DeviceKeys {
     public func agree(_ peer: P256.KeyAgreement.PublicKey) throws -> Data {
         switch agreeKey {
         case let .enclave(k): return try k.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
-        case let .software(k): return try IzmirCrypto.ecdh(k, peer)
+        case let .software(k): return try SsmpCrypto.ecdh(k, peer)
         }
     }
 

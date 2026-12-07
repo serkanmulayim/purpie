@@ -14,7 +14,7 @@ struct ChatStatusTests {
                  delivery: delivery)
     }
 
-    /// A status text from Hermes is not an answer; the turn's statistics are.
+    /// A status text from the agent is not an answer; the turn's statistics are.
     @Test func aTurnIsAnsweredOnlyWhenItsStatisticsArrive() {
         let asked = [item("u1", true, "hello", 1), item("a1", false, "Operation interrupted: retrying", 2)]
         #expect(unansweredTurn(asked)?.id == "u1")
@@ -29,7 +29,7 @@ struct ChatStatusTests {
         #expect(unansweredTurn([]) == nil)
     }
 
-    /// Notice kinds, and the ⚠ sign of an Izmir from before kinds.
+    /// Notice kinds, and the ⚠ sign of an agent from before kinds.
     @Test func noticeKinds() {
         #expect(noticeIsDown(obj(("text", "Restarting"), ("kind", "down"))))
         #expect(!noticeIsDown(obj(("text", "⚠ old"), ("kind", "online"))))
@@ -41,9 +41,9 @@ struct ChatStatusTests {
     @Test func lines() {
         let asked = [item("u1", true, "hello", 1)]
         #expect(statusLines(restarting: true, online: false, problem: "x", backOnlineAt: 0, now: 100, items: [], unanswered: false)
-                    .map(\.text) == ["↻ Hermes is restarting…"])
+                    .map(\.text) == ["↻ The agent is restarting…"])
         #expect(statusLines(restarting: false, online: false, problem: "x", backOnlineAt: 0, now: 100, items: [], unanswered: false)
-                    .map(\.text) == ["● Hermes is not reachable"])
+                    .map(\.text) == ["● The agent is not reachable"])
         #expect(statusLines(restarting: false, online: true, problem: nil, backOnlineAt: 98, now: 100, items: [], unanswered: false)
                     .map(\.text) == ["✓ Back online"])
         #expect(statusLines(restarting: false, online: true, problem: nil, backOnlineAt: 90, now: 100, items: [], unanswered: false).isEmpty)

@@ -8,16 +8,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * One paired Hermes's keys on this phone: the device keys (held in the Android Keystore), Izmir's pairing key
+ * One paired agent's keys on this phone: the device keys (held in the Android Keystore), the server's pairing key
  * (checks every answer) and the KEKs.
  */
 class Keyring(
     val deviceId: String, // this phone's id on the server (part of the KEK AAD and of every call)
     val device: DeviceKeys, // key agreement (unlocks KEKs) and signing (every call)
-    val serverKey: ByteArray, // Izmir's pairing public key from the QR; signs every answer
+    val serverKey: ByteArray, // the server's pairing public key from the QR; signs every answer
     keks: Map<String, ByteArray>, // kek id → key
     current: String, // KEK for new items
-    val serverDsa: ByteArray? = null, // post-quantum pairing: Izmir's ML-DSA-87 public key (also signs every answer)
+    val serverDsa: ByteArray? = null, // post-quantum pairing: the server's ML-DSA-87 public key (also signs every answer)
 ) {
     /** True when this pairing is post-quantum (set at pairing; never changes for a pairing). */
     val pq: Boolean get() = serverDsa != null
@@ -40,22 +40,22 @@ class Keyring(
         /** A text field of the answer or of one of its keys; an answer without it is refused. */
         fun JsonObject.text(field: String): String = (this[field] as? kotlinx.serialization.json.JsonPrimitive)?.content
             ?: throw CryptoException("keys answer without $field")
-        val epk = IzmirCrypto.loadPublic(IzmirCrypto.b64d(answer.text("epk")))
+        val epk = SsmpCrypto.loadPublic(SsmpCrypto.b64d(answer.text("epk")))
         val shared = device.agree(epk)
         val wrap = if (pq) {
             val ct = (answer["pq"] as? JsonObject)?.get("ct")?.jsonPrimitive?.content
                 ?: throw CryptoException("keys without the post-quantum part")
-            IzmirCrypto.pqKekWrapKey(shared, device.decapsulate(IzmirCrypto.b64d(ct)))
+            SsmpCrypto.pqKekWrapKey(shared, device.decapsulate(SsmpCrypto.b64d(ct)))
         } else {
-            IzmirCrypto.kekWrapKey(shared)
+            SsmpCrypto.kekWrapKey(shared)
         }
         val next = keks.toMutableMap()
         val items = answer["keys"] as? kotlinx.serialization.json.JsonArray ?: throw CryptoException("keys answer without keys")
         for (item in items) {
             val o = item as? JsonObject ?: throw CryptoException("keys answer with a key that is not an object")
             val id = o.text("id")
-            next[id] = IzmirCrypto.unseal(wrap, IzmirCrypto.b64d(o.text("key")),
-                if (pq) IzmirCrypto.pqDeviceKekAad(id, deviceId) else IzmirCrypto.deviceKekAad(id, deviceId))
+            next[id] = SsmpCrypto.unseal(wrap, SsmpCrypto.b64d(o.text("key")),
+                if (pq) SsmpCrypto.pqDeviceKekAad(id, deviceId) else SsmpCrypto.deviceKekAad(id, deviceId))
         }
         // Nothing is kept from an answer that is refused: the ring changes only after every part was checked.
         val newCurrent = answer.text("current")
@@ -69,25 +69,25 @@ class Keyring(
      * so is the ML-DSA key when the Keystore could not make one.
      */
     fun toJson(): String = Json.encodeToString(Stored.serializer(), Stored(deviceId, device.alias,
-        IzmirCrypto.b64e(serverKey), keks.mapValues { IzmirCrypto.b64e(it.value) }, current,
-        serverDsa?.let(IzmirCrypto::b64e), device.kemSeed?.let(IzmirCrypto::b64e),
-        device.dsaSeed?.let(IzmirCrypto::b64e)))
+        SsmpCrypto.b64e(serverKey), keks.mapValues { SsmpCrypto.b64e(it.value) }, current,
+        serverDsa?.let(SsmpCrypto::b64e), device.kemSeed?.let(SsmpCrypto::b64e),
+        device.dsaSeed?.let(SsmpCrypto::b64e)))
 
     /** Stored form (keys base64url). */
     @Serializable
     private data class Stored(
         val deviceId: String, // this phone's id on the server
         val keyAlias: String, // name of the device keys in the Keystore
-        val serverKey: String, // Izmir's pairing public key
+        val serverKey: String, // the server's pairing public key
         val keks: Map<String, String>, // kek id → key
         val current: String, // KEK for new items
-        val serverDsa: String? = null, // post-quantum pairing: Izmir's ML-DSA-87 public key
+        val serverDsa: String? = null, // post-quantum pairing: the server's ML-DSA-87 public key
         val kemSeed: String? = null, // post-quantum pairing: this phone's ML-KEM-1024 key, as its seed
         val dsaSeed: String? = null, // post-quantum pairing, Keystore without ML-DSA: this phone's ML-DSA-87 key, as its seed
     )
 
     companion object {
-        /** A keyring from the pairing answer; [serverDsa]: Izmir's checked ML-DSA key of a post-quantum pairing. */
+        /** A keyring from the pairing answer; [serverDsa]: the server's checked ML-DSA key of a post-quantum pairing. */
         fun fromPairing(answer: JsonObject, device: DeviceKeys, serverKey: ByteArray, serverDsa: ByteArray? = null): Keyring =
             Keyring(answer["device_id"]!!.jsonPrimitive.content, device, serverKey, emptyMap(), "", serverDsa)
                 .also { it.take(answer) }
@@ -98,12 +98,12 @@ class Keyring(
          */
         fun fromJson(text: String, keysFor: (String, ByteArray?, ByteArray?) -> DeviceKeys?): Keyring? = runCatching {
             val s = Json.decodeFromString(Stored.serializer(), text)
-            val device = keysFor(s.keyAlias, s.kemSeed?.let(IzmirCrypto::b64d), s.dsaSeed?.let(IzmirCrypto::b64d))
+            val device = keysFor(s.keyAlias, s.kemSeed?.let(SsmpCrypto::b64d), s.dsaSeed?.let(SsmpCrypto::b64d))
                 ?: return null
-            // A post-quantum pairing must come back whole: both of this phone's extra keys and Izmir's ML-DSA key.
+            // A post-quantum pairing must come back whole: both of this phone's extra keys and the server's ML-DSA key.
             if ((s.serverDsa != null) != device.pq) return null
-            Keyring(s.deviceId, device, IzmirCrypto.b64d(s.serverKey), s.keks.mapValues { IzmirCrypto.b64d(it.value) },
-                s.current, s.serverDsa?.let(IzmirCrypto::b64d))
+            Keyring(s.deviceId, device, SsmpCrypto.b64d(s.serverKey), s.keks.mapValues { SsmpCrypto.b64d(it.value) },
+                s.current, s.serverDsa?.let(SsmpCrypto::b64d))
         }.getOrNull()
     }
 }

@@ -3,54 +3,54 @@ import Foundation
 import Testing
 @testable import PurpieKit
 
-/// The shared vectors from the Izmir repo (tests/vectors.json, copied to test resources): Swift must match Python.
+/// The shared vectors from the agent repo (tests/vectors.json, copied to test resources): Swift must match Python.
 struct CryptoVectorsTests {
     let v: JSON // all vectors
 
     /// Load the vectors file.
     init() throws {
-        v = try JSON.parse(try Data(contentsOf: resource("izmir-vectors.json")))
+        v = try JSON.parse(try Data(contentsOf: resource("ssmp-vectors.json")))
     }
 
     /// AES-256-GCM with a fixed IV gives the same blob; HKDF gives the same key.
     @Test func primitives() throws {
         let a = v["aes_gcm"]!
-        let sealed = try IzmirCrypto.seal(hex(a.s("key")), Data(a.s("plaintext").utf8), aad: a.s("aad"), iv: hex(a.s("iv")))
+        let sealed = try SsmpCrypto.seal(hex(a.s("key")), Data(a.s("plaintext").utf8), aad: a.s("aad"), iv: hex(a.s("iv")))
         #expect(sealed == hex(a.s("sealed")))
-        #expect(String(decoding: try IzmirCrypto.unseal(hex(a.s("key")), sealed, aad: a.s("aad")), as: UTF8.self) == a.s("plaintext"))
-        #expect(throws: CryptoError.self) { try IzmirCrypto.unseal(hex(a.s("key")), sealed, aad: "izmir/v1|other") }
+        #expect(String(decoding: try SsmpCrypto.unseal(hex(a.s("key")), sealed, aad: a.s("aad")), as: UTF8.self) == a.s("plaintext"))
+        #expect(throws: CryptoError.self) { try SsmpCrypto.unseal(hex(a.s("key")), sealed, aad: "ssmp/v1|other") }
         let h = v["hkdf"]!
-        #expect(IzmirCrypto.hkdf(hex(h.s("ikm")), info: h.s("info")) == hex(h.s("okm")))
+        #expect(SsmpCrypto.hkdf(hex(h.s("ikm")), info: h.s("info")) == hex(h.s("okm")))
     }
 
     /// A message and a title envelope open to the same text and seal to the same bytes with the same IVs.
     @Test func envelopes() throws {
         let m = v["message"]!
-        let aads = { (k: String) in IzmirCrypto.msgAad(m.s("conversation_id"), m.s("message_id"), m.s("sender"), m.s("type"), k) }
+        let aads = { (k: String) in SsmpCrypto.msgAad(m.s("conversation_id"), m.s("message_id"), m.s("sender"), m.s("type"), k) }
         let (bodyAad, dekAad) = aads(m.s("kek_id"))
         #expect(bodyAad == m.s("body_aad"))
         #expect(dekAad == m.s("dek_aad"))
         let env = m["envelope"]!
         let kek = hex(m.s("kek"))
         let keks = [m.s("kek_id"): kek]
-        let plain = try IzmirCrypto.openEnvelope(env, kekFor: { keks[$0] }, aads: aads)
+        let plain = try SsmpCrypto.openEnvelope(env, kekFor: { keks[$0] }, aads: aads)
         #expect(String(decoding: plain, as: UTF8.self) == m.s("body"))
-        #expect(IzmirCrypto.b64e(try IzmirCrypto.seal(kek, hex(m.s("dek")), aad: dekAad, iv: seq(30, 12))) == env.s("dek"))
-        #expect(IzmirCrypto.b64e(try IzmirCrypto.seal(hex(m.s("dek")), plain, aad: bodyAad, iv: seq(40, 12))) == env.s("ct"))
+        #expect(SsmpCrypto.b64e(try SsmpCrypto.seal(kek, hex(m.s("dek")), aad: dekAad, iv: seq(30, 12))) == env.s("dek"))
+        #expect(SsmpCrypto.b64e(try SsmpCrypto.seal(hex(m.s("dek")), plain, aad: bodyAad, iv: seq(40, 12))) == env.s("ct"))
         // The same envelope does not open as an agent message (a reflected reply).
         #expect(throws: CryptoError.self) {
-            try IzmirCrypto.openEnvelope(env, kekFor: { keks[$0] }) {
-                IzmirCrypto.msgAad(m.s("conversation_id"), m.s("message_id"), "agent", m.s("type"), $0)
+            try SsmpCrypto.openEnvelope(env, kekFor: { keks[$0] }) {
+                SsmpCrypto.msgAad(m.s("conversation_id"), m.s("message_id"), "agent", m.s("type"), $0)
             }
         }
         let t = v["title"]!
         let titleKeks = [t.s("kek_id"): hex(t.s("kek"))]
-        let title = try IzmirCrypto.openEnvelope(t["envelope"]!, kekFor: { titleKeks[$0] }) {
-            IzmirCrypto.titleAad(t.s("conversation_id"), $0)
+        let title = try SsmpCrypto.openEnvelope(t["envelope"]!, kekFor: { titleKeks[$0] }) {
+            SsmpCrypto.titleAad(t.s("conversation_id"), $0)
         }
         #expect(String(decoding: title, as: UTF8.self) == t.s("title"))
         do {
-            _ = try IzmirCrypto.openEnvelope(env, kekFor: { _ in nil }) { IzmirCrypto.titleAad("x", $0) }
+            _ = try SsmpCrypto.openEnvelope(env, kekFor: { _ in nil }) { SsmpCrypto.titleAad("x", $0) }
             Issue.record("an unknown key must fail")
         } catch let e as CryptoError {
             #expect(e.unknownKekId == m.s("kek_id"))
@@ -60,62 +60,62 @@ struct CryptoVectorsTests {
     /// The two-chunk file decrypts to the expected bytes; a cut file does not.
     @Test func files() throws {
         let f = v["file"]!
-        let blob = try IzmirCrypto.b64d(f.s("blob"))
-        let plain = try IzmirCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), blob)
+        let blob = try SsmpCrypto.b64d(f.s("blob"))
+        let plain = try SsmpCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), blob)
         #expect(plain.count == Int(f.s("plain_size")))
-        #expect(IzmirCrypto.sha256(plain).map { String(format: "%02x", $0) }.joined() == f.s("plain_sha256"))
+        #expect(SsmpCrypto.sha256(plain).map { String(format: "%02x", $0) }.joined() == f.s("plain_sha256"))
         #expect(throws: CryptoError.self) {
-            try IzmirCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), blob.prefix(IzmirCrypto.sealedChunkBytes))
+            try SsmpCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), blob.prefix(SsmpCrypto.sealedChunkBytes))
         }
-        let again = try IzmirCrypto.sealFile(hex(f.s("key")), f.s("file_id"), plain)
-        #expect(try IzmirCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), again) == plain)
+        let again = try SsmpCrypto.sealFile(hex(f.s("key")), f.s("file_id"), plain)
+        #expect(try SsmpCrypto.unsealFile(hex(f.s("key")), f.s("file_id"), again) == plain)
     }
 
-    /// Izmir's request and answer signatures verify; changed text does not; this app's own signatures verify.
+    /// the server's request and answer signatures verify; changed text does not; this app's own signatures verify.
     @Test func signing() throws {
         let s = v["signing"]!
         let body = Data(s.s("body").utf8)
-        #expect(IzmirCrypto.bodyHash(body) == s.s("body_hash"))
-        let req = IzmirCrypto.requestString(s.s("method"), s.s("path"), s.s("time"), s.s("nonce"), body)
+        #expect(SsmpCrypto.bodyHash(body) == s.s("body_hash"))
+        let req = SsmpCrypto.requestString(s.s("method"), s.s("path"), s.s("time"), s.s("nonce"), body)
         #expect(req == s.s("request_string"))
-        #expect(IzmirCrypto.ecdsaOk(try IzmirCrypto.b64d(s.s("sign_public")), req, s.s("request_signature")))
-        let resp = IzmirCrypto.responseString(s.s("nonce"), Int(s.s("status"))!, Data(s.s("response_body").utf8))
+        #expect(SsmpCrypto.ecdsaOk(try SsmpCrypto.b64d(s.s("sign_public")), req, s.s("request_signature")))
+        let resp = SsmpCrypto.responseString(s.s("nonce"), Int(s.s("status"))!, Data(s.s("response_body").utf8))
         #expect(resp == s.s("response_string"))
-        let server = try IzmirCrypto.b64d(s.s("server_public"))
-        #expect(IzmirCrypto.ecdsaOk(server, resp, s.s("response_signature")))
-        #expect(!IzmirCrypto.ecdsaOk(server, IzmirCrypto.responseString(s.s("nonce"), 500, Data(s.s("response_body").utf8)),
+        let server = try SsmpCrypto.b64d(s.s("server_public"))
+        #expect(SsmpCrypto.ecdsaOk(server, resp, s.s("response_signature")))
+        #expect(!SsmpCrypto.ecdsaOk(server, SsmpCrypto.responseString(s.s("nonce"), 500, Data(s.s("response_body").utf8)),
                                      s.s("response_signature")))
         let mine = SoftwareDeviceKeys()
-        #expect(IzmirCrypto.ecdsaOk(mine.signPublic, req, IzmirCrypto.b64e(try mine.sign(Data(req.utf8)))))
+        #expect(SsmpCrypto.ecdsaOk(mine.signPublic, req, SsmpCrypto.b64e(try mine.sign(Data(req.utf8)))))
     }
 
-    /// The handshake with fixed keys derives the same secrets and boxes as Izmir; KEKs unlock with the agreement key.
+    /// The handshake with fixed keys derives the same secrets and boxes as the server; KEKs unlock with the agreement key.
     @Test func pairing() throws {
         let p = v["pairing"]!
-        let text = try IzmirCrypto.parsePairing(p.s("pairing_text"))
+        let text = try SsmpCrypto.parsePairing(p.s("pairing_text"))
         #expect(text.address == "192.168.1.30:8790")
         #expect(text.code == "ABCD-EFGH")
-        #expect(IzmirCrypto.b64e(text.serverKey) == p.s("server_static_public"))
-        #expect(IzmirCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
+        #expect(SsmpCrypto.b64e(text.serverKey) == p.s("server_static_public"))
+        #expect(SsmpCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
         let app = try agreeKey(p.s("app_private"))
-        #expect(IzmirCrypto.b64e(app.publicKey.x963Representation) == p.s("app_epk"))
-        let es = try IzmirCrypto.ecdh(app, try IzmirCrypto.loadPublic(text.serverKey))
-        let ee = try IzmirCrypto.ecdh(app, try IzmirCrypto.loadPublic(try IzmirCrypto.b64d(p.s("server_epk"))))
+        #expect(SsmpCrypto.b64e(app.publicKey.x963Representation) == p.s("app_epk"))
+        let es = try SsmpCrypto.ecdh(app, try SsmpCrypto.loadPublic(text.serverKey))
+        let ee = try SsmpCrypto.ecdh(app, try SsmpCrypto.loadPublic(try SsmpCrypto.b64d(p.s("server_epk"))))
         #expect(es == hex(p.s("es")))
         #expect(ee == hex(p.s("ee")))
-        #expect(IzmirCrypto.pairReqKey(es) == hex(p.s("req_key")))
-        #expect(IzmirCrypto.pairRespKey(es, ee) == hex(p.s("resp_key")))
-        // The request box as Izmir expects it (same code, name, device keys and IV).
+        #expect(SsmpCrypto.pairReqKey(es) == hex(p.s("req_key")))
+        #expect(SsmpCrypto.pairRespKey(es, ee) == hex(p.s("resp_key")))
+        // The request box as the server expects it (same code, name, device keys and IV).
         let device = SoftwareDeviceKeys(agreeKey: try agreeKey(p.s("agree_private")),
                                         signKey: try P256.Signing.PrivateKey(rawRepresentation: scalar(p.s("sign_private"))))
-        let hs = try IzmirCrypto.Handshake(text, eph: app)
+        let hs = try SsmpCrypto.Handshake(text, eph: app)
         #expect(hs.epk == p.s("app_epk"))
         let request = try hs.request(deviceName: "Pixel", device: device)
-        let inner = try IzmirCrypto.unseal(IzmirCrypto.pairReqKey(es), try IzmirCrypto.b64d(request.s("box")),
-                                           aad: IzmirCrypto.pairReqAad(hs.epk))
+        let inner = try SsmpCrypto.unseal(SsmpCrypto.pairReqKey(es), try SsmpCrypto.b64d(request.s("box")),
+                                           aad: SsmpCrypto.pairReqAad(hs.epk))
         #expect(String(decoding: inner, as: UTF8.self) == p.s("request"))
-        #expect(IzmirCrypto.b64e(try IzmirCrypto.seal(IzmirCrypto.pairReqKey(es), Data(p.s("request").utf8),
-                                                       aad: IzmirCrypto.pairReqAad(hs.epk), iv: seq(130, 12))) == p.s("req_box"))
+        #expect(SsmpCrypto.b64e(try SsmpCrypto.seal(SsmpCrypto.pairReqKey(es), Data(p.s("request").utf8),
+                                                       aad: SsmpCrypto.pairReqAad(hs.epk), iv: seq(130, 12))) == p.s("req_box"))
         // The response box opens, and the KEKs locked to the agreement key unlock.
         let resp = try hs.finish(obj(("epk", .string(p.s("server_epk"))), ("box", .string(p.s("resp_box")))))
         #expect(resp.text == p.s("response"))
@@ -124,7 +124,7 @@ struct CryptoVectorsTests {
                          ("epk", .string(keys.s("epk"))), ("keys", keys["keys"]!))
         let ring = try Keyring.fromPairing(answer, device: device, serverKey: text.serverKey)
         #expect(try ring.currentKek() == hex(v["message"]!.s("kek")))
-        #expect(throws: CryptoError.self) { try IzmirCrypto.parsePairing("hello") }
+        #expect(throws: CryptoError.self) { try SsmpCrypto.parsePairing("hello") }
         // The keyring survives storing and loading.
         let back = Keyring.fromJSON(ring.toJSON()) { _ in device }
         #expect(try back?.currentKek() == hex(v["message"]!.s("kek")))
@@ -134,66 +134,66 @@ struct CryptoVectorsTests {
     @Test func pairingWithPassphrase() throws {
         let p = v["pairing"]!
         let pp = v["passphrase"]!
-        let text = try IzmirCrypto.parsePairing(pp.s("pairing_text"))
+        let text = try SsmpCrypto.parsePairing(pp.s("pairing_text"))
         #expect(text.salt == hex(pp.s("salt")))
         #expect(text.code == "ABCD-EFGH")
-        #expect(IzmirCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
-        #expect(try IzmirCrypto.parsePairing(p.s("pairing_text")).salt == nil)
-        #expect(IzmirCrypto.passphraseIterations == Int(pp.s("iterations")))
-        let psk = IzmirCrypto.passphraseKey(pp.s("passphrase"), salt: text.salt!)
+        #expect(SsmpCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
+        #expect(try SsmpCrypto.parsePairing(p.s("pairing_text")).salt == nil)
+        #expect(SsmpCrypto.passphraseIterations == Int(pp.s("iterations")))
+        let psk = SsmpCrypto.passphraseKey(pp.s("passphrase"), salt: text.salt!)
         #expect(psk == hex(pp.s("key")))
-        #expect(IzmirCrypto.apiToken(psk) == pp.s("api_token"))
-        #expect(IzmirCrypto.passphraseKey(pp.s("normalized"), salt: text.salt!) == psk)
+        #expect(SsmpCrypto.apiToken(psk) == pp.s("api_token"))
+        #expect(SsmpCrypto.passphraseKey(pp.s("normalized"), salt: text.salt!) == psk)
         let es = hex(p.s("es"))
         let ee = hex(p.s("ee"))
-        #expect(IzmirCrypto.pairReqKey(es, psk) == hex(pp.s("req_key")))
-        #expect(IzmirCrypto.pairRespKey(es, ee, psk) == hex(pp.s("resp_key")))
+        #expect(SsmpCrypto.pairReqKey(es, psk) == hex(pp.s("req_key")))
+        #expect(SsmpCrypto.pairRespKey(es, ee, psk) == hex(pp.s("resp_key")))
         let app = try agreeKey(p.s("app_private"))
-        let hs = try IzmirCrypto.Handshake(text, eph: app, psk: psk)
-        let inner = try IzmirCrypto.unseal(IzmirCrypto.pairReqKey(es, psk), try IzmirCrypto.b64d(pp.s("req_box")),
-                                           aad: IzmirCrypto.pairReqAad(hs.epk))
+        let hs = try SsmpCrypto.Handshake(text, eph: app, psk: psk)
+        let inner = try SsmpCrypto.unseal(SsmpCrypto.pairReqKey(es, psk), try SsmpCrypto.b64d(pp.s("req_box")),
+                                           aad: SsmpCrypto.pairReqAad(hs.epk))
         #expect(String(decoding: inner, as: UTF8.self) == p.s("request"))
         let answer = obj(("epk", .string(p.s("server_epk"))), ("box", .string(pp.s("resp_box"))))
         #expect(try hs.finish(answer).text == p.s("response"))
         // A wrong passphrase can't open the answer.
-        let wrong = try IzmirCrypto.Handshake(text, eph: app, psk: IzmirCrypto.passphraseKey("wrong passphrase", salt: text.salt!))
+        let wrong = try SsmpCrypto.Handshake(text, eph: app, psk: SsmpCrypto.passphraseKey("wrong passphrase", salt: text.salt!))
         #expect(throws: CryptoError.self) { try wrong.finish(answer) }
         // A flag this app does not know (any bit above the three defined) is refused with an update hint.
-        let raw = try IzmirCrypto.b64d(String(p.s("pairing_text").dropFirst(IzmirCrypto.pairPrefix.count)))
+        let raw = try SsmpCrypto.b64d(String(p.s("pairing_text").dropFirst(SsmpCrypto.pairPrefix.count)))
         for flags: UInt8 in [0x08, 0x10, 0x80, 0x09] {
-            let unknown = IzmirCrypto.pairPrefix + IzmirCrypto.b64e(raw + [flags])
+            let unknown = SsmpCrypto.pairPrefix + SsmpCrypto.b64e(raw + [flags])
             #expect(throws: CryptoError("This pairing code needs a newer app; update Purpie.")) {
-                try IzmirCrypto.parsePairing(unknown)
+                try SsmpCrypto.parsePairing(unknown)
             }
         }
     }
 
-    /// The HTTPS proxy route: Izmir's pairing texts with the proxy flag, alone and with the other two flags.
+    /// The HTTPS proxy route: the server's pairing texts with the proxy flag, alone and with the other two flags.
     @Test func pairingTextsOfTheProxyRoute() throws {
         let p = v["pairing"]!, pp = v["passphrase"]!, x = v["proxy"]!, q = v["post_quantum"]!
-        let plain = try IzmirCrypto.parsePairing(x.s("pairing_text"))
+        let plain = try SsmpCrypto.parsePairing(x.s("pairing_text"))
         #expect(plain.proxy && plain.address == x.s("address") && plain.code == "ABCD-EFGH")
         #expect(plain.salt == nil && plain.pqFingerprint == nil)
-        let phrase = try IzmirCrypto.parsePairing(x.s("pairing_text_passphrase"))
+        let phrase = try SsmpCrypto.parsePairing(x.s("pairing_text_passphrase"))
         #expect(phrase.proxy && phrase.salt == hex(pp.s("salt")) && phrase.pqFingerprint == nil)
-        let every = try IzmirCrypto.parsePairing(q.s("pairing_text_proxy_passphrase"))
+        let every = try SsmpCrypto.parsePairing(q.s("pairing_text_proxy_passphrase"))
         #expect(every.proxy && every.address == x.s("address"))
         #expect(every.salt == hex(pp.s("salt")) && every.pqFingerprint == hex(q.s("fingerprint")))
         // The flag changes nothing else: the same server key and the same certificate fingerprint as without it.
-        let direct = try IzmirCrypto.parsePairing(p.s("pairing_text"))
+        let direct = try SsmpCrypto.parsePairing(p.s("pairing_text"))
         for text in [plain, phrase, every] {
             #expect(text.serverKey == direct.serverKey)
-            #expect(IzmirCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
+            #expect(SsmpCrypto.b64e(text.tlsPin) == p.s("tls_fingerprint"))
         }
         // The texts of the other routes carry no proxy flag.
         for text in [p.s("pairing_text"), pp.s("pairing_text"), q.s("pairing_text"), q.s("pairing_text_passphrase")] {
-            #expect(try !IzmirCrypto.parsePairing(text).proxy)
+            #expect(try !SsmpCrypto.parsePairing(text).proxy)
         }
         // The flag adds no bytes: a proxy text with a byte more or less is damaged.
-        let raw = [UInt8](try IzmirCrypto.b64d(String(x.s("pairing_text").dropFirst(IzmirCrypto.pairPrefix.count))))
+        let raw = [UInt8](try SsmpCrypto.b64d(String(x.s("pairing_text").dropFirst(SsmpCrypto.pairPrefix.count))))
         for changed in [raw + [0], Array(raw.dropLast(2))] {
             #expect(throws: CryptoError("This pairing code is damaged; show a new one.")) {
-                try IzmirCrypto.parsePairing(IzmirCrypto.pairPrefix + IzmirCrypto.b64e(Data(changed)))
+                try SsmpCrypto.parsePairing(SsmpCrypto.pairPrefix + SsmpCrypto.b64e(Data(changed)))
             }
         }
     }

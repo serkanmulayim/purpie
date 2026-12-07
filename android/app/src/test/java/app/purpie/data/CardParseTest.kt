@@ -1,6 +1,6 @@
 package app.purpie.data
 
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import app.purpie.net.MessageOut
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -10,7 +10,7 @@ import org.junit.Test
 class CardParseTest {
     /** A card message with this body. */
     private fun card(body: String) = MessageOut("m1", "c1", "agent", "card",
-        IzmirApi.json.parseToJsonElement(body) as JsonObject, "sent", 1.0)
+        SsmpApi.json.parseToJsonElement(body) as JsonObject, "sent", 1.0)
 
     /** A model picker keeps each option's provider group and marks the current model. */
     @Test

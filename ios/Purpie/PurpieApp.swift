@@ -140,7 +140,7 @@ struct RootView: View {
     /// The current screen.
     @ViewBuilder private var screen: some View {
         switch model.screen {
-        // The Mac window shows the three levels at once: Hermes, profiles and chats on the left, the chat on the right.
+        // The Mac window shows the three levels at once: the agent, profiles and chats on the left, the chat on the right.
         case .home where Platform.isMac, .conversations where Platform.isMac, .chat where Platform.isMac: MacWindow()
         case .home: HomeScreen()
         case let .addServer(repairId): AddServerScreen(repairId: repairId)
@@ -172,7 +172,7 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// A passing notice from Hermes (e.g. it is restarting) at the top of the screen, with a close button.
+/// A passing notice from the agent (e.g. it is restarting) at the top of the screen, with a close button.
 struct NoticeBanner: View {
     let text: String // the notice
     let onClose: () -> Void // close it

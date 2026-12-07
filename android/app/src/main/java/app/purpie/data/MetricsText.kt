@@ -17,7 +17,7 @@ object MetricsText {
     fun rows(m: Metrics): List<StatRow> = buildList {
         m.turnSeconds?.let {
             add(StatRow("Response time", seconds(it),
-                "From your message reaching Hermes until the whole reply was finished."))
+                "From your message reaching the agent until the whole reply was finished."))
         }
         m.ttftSeconds?.let {
             add(StatRow("First words after", seconds(it), "How long the model took to start writing its answer."))
@@ -26,7 +26,7 @@ object MetricsText {
         add(StatRow("Context used",
             if (ctx != null) "${num(m.contextTokens)} of ${num(ctx)} tokens (${pct(m.contextTokens, ctx)})"
             else "${num(m.contextTokens)} tokens",
-            "How much of the model's working memory this conversation fills. Near 100%, Hermes compresses " +
+            "How much of the model's working memory this conversation fills. Near 100%, the agent compresses " +
                 "older messages."))
         add(StatRow("Answer length", "${num(m.outputTokens)} tokens (≈ ${num(words(m.outputTokens))} words)",
             "Text the model wrote in this turn. A token is about ¾ of an English word."))

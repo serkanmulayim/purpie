@@ -1,4 +1,4 @@
-# Purpie iOS's UI tests of the whole app against a real Izmir (its echo gateway). Started by hand only (Actions →
+# Purpie iOS's UI tests of the whole app against a real Sealish (its echo gateway). Started by hand only (Actions →
 # iOS E2E → Run workflow, or `gh workflow run ios-e2e.yml`): the run takes about 20 minutes, so it is not part of
 # every push. The same tests run on the developer's computer with ios/scripts/e2e.sh.
 name: iOS E2E
@@ -22,7 +22,7 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$xcode"
           brew install xcodegen
-      - name: Run the UI tests against Izmir's echo gateway
+      - name: Run the UI tests against Sealish's echo gateway
         env:
           SHOTS: ${{ runner.temp }}/shots
           TIMEOUT_SCALE: "3" # GitHub's Macs run these tests about 2.5 times slower

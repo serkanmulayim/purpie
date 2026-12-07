@@ -1,7 +1,7 @@
 package app.purpie.data
 
 import app.purpie.ServerUi
-import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.SsmpCrypto
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,11 +10,11 @@ import org.junit.Test
 
 /** The "pair again for post-quantum cryptography" notice and the wording of the PQC lines. */
 class PqNoticeTest {
-    private val new = IzmirCrypto.PQ_MIN_SDK // Android 17: the first system with PQC in this app
-    private val old = IzmirCrypto.PQ_MIN_SDK - 1 // Android 16
-    private val classic = ServerUi("s1", "Home", "https://h:8790", pqOffered = true) // a P-256 pairing; Hermes offers PQC
+    private val new = SsmpCrypto.PQ_MIN_SDK // Android 17: the first system with PQC in this app
+    private val old = SsmpCrypto.PQ_MIN_SDK - 1 // Android 16
+    private val classic = ServerUi("s1", "Home", "https://h:8790", pqOffered = true) // a P-256 pairing; the agent offers PQC
 
-    /** Shown only when the phone supports PQC, the pairing does not use it and the Hermes offers it. */
+    /** Shown only when the phone supports PQC, the pairing does not use it and the agent offers it. */
     @Test
     fun shownOnlyWhenAllThreeHold() {
         val stamp = PqNotice.stamp("1.0", new)
@@ -32,9 +32,9 @@ class PqNoticeTest {
         assertTrue(classic.pqNotice(new + 1, "1.0"))
     }
 
-    /** A Hermes whose Python lacks the algorithms (its health answer says so) never triggers the notice. */
+    /** An agent whose Python lacks the algorithms (its health answer says so) never triggers the notice. */
     @Test
-    fun neverForAHermesWithoutTheAlgorithms() {
+    fun neverForAnAgentWithoutTheAlgorithms() {
         assertFalse(classic.copy(pqOffered = false).pqNotice(new, "1.0"))
         assertFalse(ServerUi("s1", "Home", "https://h:8790").pqNotice(new, "1.0")) // before any health answer
     }
@@ -55,18 +55,18 @@ class PqNoticeTest {
         assertFalse(closed.copy(pqNoticeClosed = PqNotice.stamp("1.1", new)).pqNotice(new, "1.1")) // closed again
     }
 
-    /** One notice per Hermes: closing one leaves the other. */
+    /** One notice per the agent: closing one leaves the other. */
     @Test
-    fun onePerHermes() {
+    fun onePerAgent() {
         val servers = listOf(classic, classic.copy(id = "s2", name = "Work"), classic.copy(id = "s3", postQuantum = true))
         assertEquals(listOf("s1", "s2"), servers.filter { it.pqNotice(new, "1.0") }.map { it.id })
         val afterClose = servers.map { if (it.id == "s1") it.copy(pqNoticeClosed = PqNotice.stamp("1.0", new)) else it }
         assertEquals(listOf("s2"), afterClose.filter { it.pqNotice(new, "1.0") }.map { it.id })
     }
 
-    /** The closed state is saved with the Hermes; a saved Hermes from before the notice existed has none. */
+    /** The closed state is saved with the agent; a saved the agent from before the notice existed has none. */
     @Test
-    fun closedStateIsSavedPerHermes() {
+    fun closedStateIsSavedPerAgent() {
         val json = Json { ignoreUnknownKeys = true }
         val before = """{"id":"s1","name":"Home","url":"https://h:8790","deviceId":"d1","sealedKeys":"x","tlsPin":"p"}"""
         val loaded = json.decodeFromString(SavedServer.serializer(), before)
@@ -80,7 +80,7 @@ class PqNoticeTest {
     @Test
     fun wording() {
         assertEquals("Your device now supports post-quantum cryptography (PQC). Pair again to use it.", PqNotice.TEXT)
-        assertTrue(PqNotice.REQUIRED.startsWith("This Hermes accepts only phones with post-quantum cryptography (PQC)."))
+        assertTrue(PqNotice.REQUIRED.startsWith("This agent accepts only phones with post-quantum cryptography (PQC)."))
         assertTrue(PqNotice.REQUIRED.contains("Android 17 or newer"))
         val lines = listOf(
             classic.copy(postQuantum = true).postQuantumLine(new),
@@ -91,8 +91,8 @@ class PqNoticeTest {
         }
         assertTrue(lines[0].startsWith("This pairing uses post-quantum cryptography (PQC): ML-KEM-1024 and ML-DSA-87, together with P-256."))
         assertTrue(lines[1].endsWith("This phone does not support PQC (it needs Android 17 or newer)."))
-        assertTrue(lines[2].endsWith("This phone and this Hermes support PQC: tap Pair again to use it."))
-        assertTrue(lines[3].contains("This Hermes does not support PQC"))
+        assertTrue(lines[2].endsWith("This phone and this agent support PQC: tap Pair again to use it."))
+        assertTrue(lines[3].contains("This agent does not support PQC"))
         for (line in lines.drop(2)) assertTrue(line.startsWith("This pairing does not use post-quantum cryptography (PQC); it uses P-256."))
     }
 }

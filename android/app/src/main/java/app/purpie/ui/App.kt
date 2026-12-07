@@ -80,7 +80,7 @@ fun App(vm: AppViewModel) {
     }
 }
 
-/** A passing notice from Hermes (e.g. it is restarting) at the top of the screen: it closes by itself after
+/** A passing notice from the agent (e.g. it is restarting) at the top of the screen: it closes by itself after
  *  [NOTICE_SHOWN_MS], or earlier with its close button. */
 @Composable
 private fun NoticeBanner(text: String, onClose: () -> Unit) {

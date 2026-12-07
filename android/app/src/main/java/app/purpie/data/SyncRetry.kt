@@ -10,7 +10,7 @@ object SyncRetry {
 
     /**
      * Whether a failure is retried quickly without being shown: only the first request since the loop started
-     * ([fresh]), and only when the Hermes did not answer ([answered] = it answered with an error, which is shown).
+     * ([fresh]), and only when the agent did not answer ([answered] = it answered with an error, which is shown).
      * Right after the app comes back, the network may not be ready or an old connection may be dead.
      */
     fun quiet(fresh: Boolean, answered: Boolean): Boolean = fresh && !answered

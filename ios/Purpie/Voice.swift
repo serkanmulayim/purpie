@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import PurpieKit
 
-/// Records one voice message at a time from the microphone, as Ogg Opus (small, and read by Hermes's speech-to-text).
+/// Records one voice message at a time from the microphone, as Ogg Opus (small, and read by the agent's speech-to-text).
 @MainActor
 final class VoiceRecorder {
     private var engine: AVAudioEngine? // the recording in progress, if any

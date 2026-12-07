@@ -6,15 +6,15 @@ import UniformTypeIdentifiers
 
 /// Which screen is shown.
 indirect enum Screen: Equatable {
-    case home // the selected Hermes's profiles (a menu at the top switches Hermes)
-    case addServer(repairId: String? = nil) // pair a Hermes; with repairId, pair an existing entry again
+    case home // the selected the agent's profiles (a menu at the top switches the agent)
+    case addServer(repairId: String? = nil) // pair an agent; with repairId, pair an existing entry again
     case conversations(serverId: String, profile: String) // conversations of one profile
     case chat(serverId: String, profile: String, conversationId: String) // one conversation
     case settings(back: Screen) // app settings; back is the screen to return to
     case serverSettings(serverId: String, back: Screen) // one server's connection settings
 }
 
-/// A Hermes profile served by a paired server.
+/// An agent profile served by a paired server.
 struct ProfileUi: Equatable, Identifiable {
     let id: String // id in URLs ("default" for the main profile)
     var name: String // shown in the app
@@ -24,7 +24,7 @@ struct ProfileUi: Equatable, Identifiable {
     var voice = false // offer voice messages (record button)
     var everOnline = false // reached at least once since the app started
     var downSince: Double? = nil // when it stopped answering after having answered (epoch s), nil while fine
-    var restarting = false // Hermes said it is shutting down or restarting, and is not back yet
+    var restarting = false // the agent said it is shutting down or restarting, and is not back yet
     var backOnlineAt = 0.0 // when it came back after being down or restarting (epoch s): "Back online" for a moment
 
     /// This profile stopped answering: remember since when, if it had answered before (not on the first try).
@@ -35,17 +35,17 @@ struct ProfileUi: Equatable, Identifiable {
     }
 }
 
-/// One Hermes's ntfy subscription as Settings shows it.
+/// One the agent's ntfy subscription as Settings shows it.
 struct NtfyUi: Equatable, Identifiable {
-    let id: String // the Hermes's local id
-    let server: String // the Hermes's name
+    let id: String // the agent's local id
+    let server: String // the agent's name
     let subscription: NtfySubscription // what the ntfy app subscribes to (this device's own topic)
     var test: String? = nil // result of the last "Send a test notification"; nil before one
 
     static let sent = "Sent. The ntfy app shows it in a moment." // after a test the ntfy server took
 }
 
-/// A paired server (one Hermes deployment) as the UI shows it.
+/// A paired server (one agent deployment) as the UI shows it.
 struct ServerUi: Equatable, Identifiable {
     let id: String // local id
     var name: String // name given when pairing
@@ -54,25 +54,25 @@ struct ServerUi: Equatable, Identifiable {
     var problem: String? = nil // why it is offline, if known
     var unauthorized = false // the server refused this device (revoked): pair again
     var notice: String? = nil // a warning that keeps it working (e.g. update the app soon)
-    var profiles: [ProfileUi] = [] // profiles that run Izmir
+    var profiles: [ProfileUi] = [] // profiles that run the server
     var postQuantum = false // this pairing is post-quantum
-    var pqOffered = false // this Hermes pairs in post-quantum mode (from its health answer)
+    var pqOffered = false // this agent pairs in post-quantum mode (from its health answer)
     var pqNoticeClosed: String? = nil // PqNotice.stamp under which the "pair again for PQC" notice was closed
-    var ntfy = false // this Hermes has notifications through ntfy on (experimental)
+    var ntfy = false // this agent has notifications through ntfy on (experimental)
     var tlsProxy = false // paired through an HTTPS proxy: its public certificate is checked, no pin
 
-    /// The Settings line about which HTTPS certificate this device accepts for this Hermes.
+    /// The Settings line about which HTTPS certificate this device accepts for this agent.
     var httpsLine: String { HttpsCheck.line(proxy: tlsProxy) }
 
     /// The Settings line about post-quantum cryptography (PQC) in this pairing; [supported]: this system can
     /// pair that way (iOS 26 or newer).
     func postQuantumLine(supported: Bool) -> String {
-        PqNotice.modeLine(pairingUsesPqc: postQuantum, deviceSupports: supported, hermesOffers: pqOffered)
+        PqNotice.modeLine(pairingUsesPqc: postQuantum, deviceSupports: supported, agentOffers: pqOffered)
     }
 
     /// Whether to suggest pairing again for PQC; [stamp]: this app and system version (AppModel.pqStamp).
     func pqNotice(supported: Bool, stamp: String) -> Bool {
-        PqNotice.shown(deviceSupports: supported, pairingUsesPqc: postQuantum, hermesOffers: pqOffered,
+        PqNotice.shown(deviceSupports: supported, pairingUsesPqc: postQuantum, agentOffers: pqOffered,
                        closedStamp: pqNoticeClosed, stamp: stamp)
     }
 
@@ -86,7 +86,7 @@ func chatKey(_ serverId: String, _ profile: String) -> String { "\(serverId)/\(p
 /// Notices older than this (seconds) are not shown: they would arrive after the fact.
 let noticeFreshSeconds = 600.0
 
-/// Largest file the app uploads (Izmir accepts up to 25 MB).
+/// Largest file the app uploads (the server accepts up to 25 MB).
 let maxFileBytes = 25 * 1024 * 1024
 
 /// A new message or file id (32 hex characters, as on Android).
@@ -103,13 +103,13 @@ final class AppModel {
     var screen: Screen = .home // current screen
     var loaded = false // saved servers read
     var servers: [ServerUi] = [] // paired servers
-    var selectedServerId: String? // Hermes shown on Home (remembered)
+    var selectedServerId: String? // the agent shown on Home (remembered)
     var notify = NotifyPrefs() // notification choices
-    var ntfy: [NtfyUi]? // what the ntfy app subscribes to, per Hermes (Settings); nil until read
+    var ntfy: [NtfyUi]? // what the ntfy app subscribes to, per the agent (Settings); nil until read
     private var ntfyCleared: Set<String> = [] // servers told "ntfy off" in this run
     var palette: ChatPalette = .dark // the app's color design
     var chats: [String: ServerChats] = [:] // chatKey(server, profile) → its conversations and messages
-    var typing: [String: Set<String>] = [:] // chatKey(server, profile) → conversations where Hermes types
+    var typing: [String: Set<String>] = [:] // chatKey(server, profile) → conversations where the agent types
     var busy = false // long operation running
     var error: String? // last error to show
     var connectionTest: String? // result of the last "Test connection"
@@ -120,8 +120,8 @@ final class AppModel {
     var olderDone: Set<String> = [] // "server/profile/conversation" whose oldest message is loaded
     var seen: [String: [String: Double]] = [:] // chatKey → read markers (conversation → up to; "" baseline)
     var playing: String? // id of the voice message playing now
-    var notice: String? // a passing notice from Hermes (e.g. "restarting"): a banner outside chats, for 4 s
-    var unanswered: Set<String> = [] // "server/profile/conversation" whose last message Hermes went down on
+    var notice: String? // a passing notice from the agent (e.g. "restarting"): a banner outside chats, for 4 s
+    var unanswered: Set<String> = [] // "server/profile/conversation" whose last message the agent went down on
     var toast: String? // a short confirmation ("Copied"), hidden after a moment
     var shareURL: URL? // a plain temporary copy to show in the share sheet
     var previewURL: URL? // a plain temporary copy to show in Quick Look
@@ -133,10 +133,10 @@ final class AppModel {
     @ObservationIgnored private let files: FileStore // downloaded files on the device, still encrypted
     @ObservationIgnored private var loadingOlder: Set<String> = [] // conversations fetching an older page now
     @ObservationIgnored private var saved: [SavedServer] = [] // servers as stored
-    @ObservationIgnored private var apis: [String: IzmirApi] = [:] // server id → client
+    @ObservationIgnored private var apis: [String: SsmpApi] = [:] // server id → client
     @ObservationIgnored private var sessions: [String: PinnedSession] = [:] // server id → its pinned HTTPS session
     @ObservationIgnored private var cursors: [String: Int64] = [:] // chatKey → sync cursor
-    @ObservationIgnored private var boots: [String: String] = [:] // chatKey → Izmir's boot id at the last sync
+    @ObservationIgnored private var boots: [String: String] = [:] // chatKey → the server's boot id at the last sync
     @ObservationIgnored private var serverTasks: [String: Task<Void, Never>] = [:] // server id → profile-list loop
     @ObservationIgnored private var profileTasks: [String: Task<Void, Never>] = [:] // chatKey → sync loop
     @ObservationIgnored private var outbox: [OutboxItem] = [] // unsent messages
@@ -201,20 +201,20 @@ final class AppModel {
     private func message(_ e: Error) -> String { (e as? LocalizedError)?.errorDescription ?? e.localizedDescription }
 
     /// A client for a saved server at [url] with its keys and its kind of certificate check; nil if unreadable.
-    private func makeApi(_ server: SavedServer, url: String) -> IzmirApi? {
+    private func makeApi(_ server: SavedServer, url: String) -> SsmpApi? {
         guard let text = Secrets.open(server.sealedKeys),
               let ring = Keyring.fromJSON(text, keysFor: { EnclaveDeviceKeys.load($0) }),
-              let pin = try? IzmirCrypto.b64d(server.tlsPin) else { return nil }
+              let pin = try? SsmpCrypto.b64d(server.tlsPin) else { return nil }
         sessions[server.id]?.close()
         let session = PinnedSession(pin: pin, proxy: server.tlsProxy ?? false)
         sessions[server.id] = session
         let id = server.id
-        return IzmirApi(url, keyring: ring, onKeysChanged: { [weak self] in
+        return SsmpApi(url, keyring: ring, onKeysChanged: { [weak self] in
             Task { @MainActor in self?.saveKeys(id, ring) }
         }, http: session)
     }
 
-    /// Persist a server's keyring after new KEKs arrived (a rotation on the Hermes machine).
+    /// Persist a server's keyring after new KEKs arrived (a rotation on the agent's machine).
     private func saveKeys(_ serverId: String, _ ring: Keyring) {
         guard let sealed = try? Secrets.seal(ring.toJSON()) else { return }
         saved = saved.map { var s = $0; if s.id == serverId { s.sealedKeys = sealed }; return s }
@@ -234,7 +234,7 @@ final class AppModel {
     }
 
     /// True when this device pairs in post-quantum mode: iOS 26 or newer (a UI test can act as an older system).
-    static var pqSupported: Bool { IzmirCrypto.pqSupported && !TestHooks.oldSystem }
+    static var pqSupported: Bool { SsmpCrypto.pqSupported && !TestHooks.oldSystem }
 
     /// What a closed "pair again for PQC" notice is tied to: this app version and this system version.
     static var pqStamp: String {
@@ -242,10 +242,10 @@ final class AppModel {
                        systemVersion: ProcessInfo.processInfo.operatingSystemVersionString)
     }
 
-    /// The Hermeses for which pairing again would bring post-quantum cryptography (one notice each).
+    /// The agentes for which pairing again would bring post-quantum cryptography (one notice each).
     var pqNotices: [ServerUi] { servers.filter { $0.pqNotice(supported: Self.pqSupported, stamp: Self.pqStamp) } }
 
-    /// Close the "pair again for PQC" notice of one Hermes: it stays away until the app or the system is updated.
+    /// Close the "pair again for PQC" notice of one agent: it stays away until the app or the system is updated.
     func closePqNotice(_ serverId: String) {
         saved = saved.map { s in
             var copy = s
@@ -261,7 +261,7 @@ final class AppModel {
     }
 
     /// The capabilities this device lists when pairing (none when a UI test acts as an older system).
-    static var capabilities: [String] { pqSupported ? IzmirCrypto.pqCaps : [] }
+    static var capabilities: [String] { pqSupported ? SsmpCrypto.pqCaps : [] }
 
     /// Update one server's UI row.
     private func updateServer(_ id: String, _ change: (inout ServerUi) -> Void) {
@@ -314,7 +314,7 @@ final class AppModel {
 
     /// First start of a profile on this device (or after Clear cache): the latest cursor, the conversation list and the
     /// latest page of each chat, instead of replaying the whole history.
-    private func freshStart(_ serverId: String, _ profile: String, _ api: IzmirApi) async throws -> Int64 {
+    private func freshStart(_ serverId: String, _ profile: String, _ api: SsmpApi) async throws -> Int64 {
         let latest = try await api.syncRaw(profile: profile, cursor: -1, wait: 0)["cursor"]?.int ?? 0
         var before = ""
         var conversations: [JSON] = []
@@ -353,8 +353,8 @@ final class AppModel {
         setSeen(serverId, profile, "", c?.conversations.keys.map { c!.newest($0) }.max() ?? 0)
     }
 
-    /// Hermes's restart and shutdown notices: the newest recent one becomes a banner (never a chat message) and sets
-    /// the profile's status; returns true when it says Hermes is going down.
+    /// the agent's restart and shutdown notices: the newest recent one becomes a banner (never a chat message) and sets
+    /// the profile's status; returns true when it says the agent is going down.
     private func showNotices(_ serverId: String, _ profile: String, _ events: [Event]) -> Bool {
         let now = nowSeconds()
         guard let newest = events.filter({ $0.kind == "notice" }).last(where: { now - ($0.data["at"]?.double ?? 0) < noticeFreshSeconds }),
@@ -368,7 +368,7 @@ final class AppModel {
 
     /// A profile answered: clear its down state; after being down or restarting, show "Back online" for a moment.
     /// While restarting, an answer before any failure is the old gateway finishing its last requests: it stays
-    /// "restarting" unless [back] (Hermes said it is back, or a new boot id).
+    /// "restarting" unless [back] (the agent said it is back, or a new boot id).
     private func profileOnline(_ serverId: String, _ profile: String, back: Bool = false) {
         updateProfile(serverId, profile) { p in
             if p.restarting, p.online, !back { p.problem = nil; return }
@@ -382,7 +382,7 @@ final class AppModel {
         }
     }
 
-    /// Hermes said it is going down: mark the profile restarting, and each chat whose last message has no reply yet.
+    /// the agent said it is going down: mark the profile restarting, and each chat whose last message has no reply yet.
     private func profileRestarting(_ serverId: String, _ profile: String) {
         updateProfile(serverId, profile) { p in
             p.restarting = true
@@ -391,7 +391,7 @@ final class AppModel {
         markInterrupted(serverId, profile)
     }
 
-    /// Hermes went down: each chat whose last message (yours) has no finished turn was cut off.
+    /// the agent went down: each chat whose last message (yours) has no finished turn was cut off.
     private func markInterrupted(_ serverId: String, _ profile: String) {
         guard let c = chats[chatKey(serverId, profile)] else { return }
         for conv in c.conversations.keys where unansweredTurn(c.itemsOf(conv)) != nil {
@@ -415,20 +415,20 @@ final class AppModel {
         Notifier.updateBadge(total: totalUnread())
     }
 
-    /// The chat is on screen: everything Hermes has sent in it so far is read.
+    /// The chat is on screen: everything the agent has sent in it so far is read.
     func markRead(_ serverId: String, _ profile: String, _ conversationId: String) {
         let key = chatKey(serverId, profile)
         guard let newest = chats[key]?.newest(conversationId) else { return }
         if newest > (seen[key]?[conversationId] ?? 0) { setSeen(serverId, profile, conversationId, newest) }
     }
 
-    /// Unread messages from Hermes in one conversation.
+    /// Unread messages from the agent in one conversation.
     func unread(_ serverId: String, _ profile: String, _ conversationId: String) -> Int {
         let key = chatKey(serverId, profile)
         return chats[key]?.unread(conversationId, seen: seen[key] ?? [:]) ?? 0
     }
 
-    /// Unread messages from Hermes in a whole profile.
+    /// Unread messages from the agent in a whole profile.
     func unreadTotal(_ serverId: String, _ profile: String) -> Int {
         let key = chatKey(serverId, profile)
         return chats[key]?.unreadTotal(seen: seen[key] ?? [:]) ?? 0
@@ -483,7 +483,7 @@ final class AppModel {
         Task.detached { [cache = self.cache] in cache.trimAll(limit: limit) }
     }
 
-    /// Delete every chat stored on the device; they are fetched again from Hermes (the latest pages).
+    /// Delete every chat stored on the device; they are fetched again from the agent (the latest pages).
     func clearCache() {
         task {
             await self.io { [cache = self.cache, files = self.files] in cache.clear(); files.clear() }
@@ -499,7 +499,7 @@ final class AppModel {
     /// Delete what this device holds for one server: cached chats, unsent texts, sync positions, its notifications.
     private func dropServerData(_ serverId: String) async {
         await io { [cache = self.cache, files = self.files] in cache.deleteServer(serverId); files.deleteServer(serverId) }
-        // Unsent texts too: after "Pair again" this id may belong to another Hermes, which must not get them.
+        // Unsent texts too: after "Pair again" this id may belong to another the agent, which must not get them.
         outbox.removeAll { $0.serverId == serverId }
         prefs.outbox = outbox
         cursors = cursors.filter { !$0.key.hasPrefix("\(serverId)/") }
@@ -510,10 +510,10 @@ final class AppModel {
         seen = seen.filter { !$0.key.hasPrefix("\(serverId)/") }
     }
 
-    /// The certificate pin of a paired server (to test a new address against the same Izmir).
-    func pinOf(_ serverId: String) -> Data? { saved.first { $0.id == serverId }.flatMap { try? IzmirCrypto.b64d($0.tlsPin) } }
+    /// The certificate pin of a paired server (to test a new address against the same the server).
+    func pinOf(_ serverId: String) -> Data? { saved.first { $0.id == serverId }.flatMap { try? SsmpCrypto.b64d($0.tlsPin) } }
 
-    /// Whether a saved Hermes was paired through an HTTPS proxy (its public certificate is checked, no pin).
+    /// Whether a saved the agent was paired through an HTTPS proxy (its public certificate is checked, no pin).
     func proxyOf(_ serverId: String) -> Bool { saved.first { $0.id == serverId }?.tlsProxy ?? false }
 
     /// Show an error message.
@@ -550,9 +550,9 @@ final class AppModel {
         Notifier.schedule(n.background)
     }
 
-    /// Turn this device's ntfy notifications on at every reachable Hermes that has them (Settings → Notify through
-    /// ntfy) and show what the ntfy app subscribes to: one row per Hermes, each with this device's own topic there.
-    /// A Hermes without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
+    /// Turn this device's ntfy notifications on at every reachable the agent that has them (Settings → Notify through
+    /// ntfy) and show what the ntfy app subscribes to: one row per the agent, each with this device's own topic there.
+    /// An agent without ntfy, an unreachable one and an answer of an unexpected form give no row. Asking again gives
     /// the same topics, so this is also how Settings reads them.
     func loadNtfy() async {
         var rows: [NtfyUi] = []
@@ -565,15 +565,15 @@ final class AppModel {
         if notify.ntfy { ntfy = rows }
     }
 
-    /// The switch went off: every reachable Hermes forgets this device's topic, and Settings shows none.
+    /// The switch went off: every reachable the agent forgets this device's topic, and Settings shows none.
     private func ntfyOff() {
         ntfy = nil
         ntfyCleared = []
         for server in servers { clearNtfy(server.id) }
     }
 
-    /// With the switch off, tell one Hermes that has ntfy on to forget this device's topic: once per app run, so a
-    /// Hermes that was unreachable when the switch went off is told the next time it answers.
+    /// With the switch off, tell one agent that has ntfy on to forget this device's topic: once per app run, so a
+    /// the agent that was unreachable when the switch went off is told the next time it answers.
     private func clearNtfy(_ serverId: String) {
         guard loaded, !notify.ntfy, let api = apis[serverId], servers.first(where: { $0.id == serverId })?.ntfy == true,
               ntfyCleared.insert(serverId).inserted else { return }
@@ -582,13 +582,13 @@ final class AppModel {
         }
     }
 
-    /// Ask one Hermes to post the normal notification to this device's topic now, and show what it answered.
+    /// Ask one agent to post the normal notification to this device's topic now, and show what it answered.
     func testNtfy(_ serverId: String) async {
         guard let api = apis[serverId] else { return }
         let text: String
         do {
             let out = try await api.notificationsTest()
-            text = out.sent ? NtfyUi.sent : "Not sent: \(out.problem.isEmpty ? "Hermes gave no reason" : out.problem)."
+            text = out.sent ? NtfyUi.sent : "Not sent: \(out.problem.isEmpty ? "The agent gave no reason" : out.problem)."
         } catch {
             text = "Not sent: \(error.localizedDescription)"
         }
@@ -600,7 +600,7 @@ final class AppModel {
         if saved.contains(where: { $0.id == serverId }) { go(.chat(serverId: serverId, profile: profile, conversationId: conversationId)) }
     }
 
-    /// Show another Hermes on Home and remember it.
+    /// Show another the agent on Home and remember it.
     func selectServer(_ serverId: String) {
         selectedServerId = serverId
         screen = .home
@@ -662,25 +662,25 @@ final class AppModel {
 
     // MARK: - Pairing and server settings
 
-    /// Check that [host]:[port] answers as the Izmir whose certificate is [pin], or with [proxy] as an Izmir behind an
+    /// Check that [host]:[port] answers as the agent whose certificate is [pin], or with [proxy] as an agent behind an
     /// HTTPS proxy; result goes to [connectionTest].
     func testConnection(_ host: String, _ port: String, pin: Data?, salt: Data? = nil, passphrase: String = "",
                         proxy: Bool = false) {
         Task {
             guard let pin else { connectionTest = "✗ Scan or paste the pairing code first."; return }
             if salt != nil, passphrase.trimmingCharacters(in: .whitespaces).isEmpty {
-                connectionTest = "✗ This Hermes has a pairing passphrase: enter it first."
+                connectionTest = "✗ This agent has a pairing passphrase: enter it first."
                 return
             }
             connectionTest = "Testing…"
-            let token = await salt.asyncMap { s in await Task.detached { IzmirCrypto.apiToken(IzmirCrypto.passphraseKey(passphrase, salt: s)) }.value }
+            let token = await salt.asyncMap { s in await Task.detached { SsmpCrypto.apiToken(SsmpCrypto.passphraseKey(passphrase, salt: s)) }.value }
             switch Address.url(host, port) {
             case let .success(clean):
                 let session = PinnedSession(pin: pin, proxy: proxy)
                 defer { session.close() }
                 do {
-                    let (ms, compat) = try await IzmirApi(clean, http: session, token: token).health()
-                    connectionTest = "✓ Izmir server reachable (\(ms) ms)" + (compat.notice.map { "\n⚠ \($0)" } ?? "")
+                    let (ms, compat) = try await SsmpApi(clean, http: session, token: token).health()
+                    connectionTest = "✓ Agent reachable (\(ms) ms)" + (compat.notice.map { "\n⚠ \($0)" } ?? "")
                 } catch {
                     connectionTest = "✗ \(message(error))"
                 }
@@ -702,34 +702,34 @@ final class AppModel {
         }
     }
 
-    /// Pair with a pairing text (QR content from `hermes izmir pair`), or pair [repairId] again; selects it. The
-    /// address comes from the QR unless [host] is filled in. [passphrase]: when the QR says Izmir has one.
+    /// Pair with a pairing text (QR content from `hermes sealish pair`), or pair [repairId] again; selects it. The
+    /// address comes from the QR unless [host] is filled in. [passphrase]: when the QR says the server has one.
     func pair(_ pairingText: String, host: String, port: String, name: String, repairId: String? = nil, passphrase: String = "") {
         task {
-            let pairing = try IzmirCrypto.parsePairing(pairingText)
+            let pairing = try SsmpCrypto.parsePairing(pairingText)
             var psk = Data()
             if let salt = pairing.salt {
                 if passphrase.trimmingCharacters(in: .whitespaces).isEmpty {
-                    throw NetError("This Hermes has a pairing passphrase: enter it, then tap Pair.")
+                    throw NetError("This agent has a pairing passphrase: enter it, then tap Pair.")
                 }
-                psk = await Task.detached { IzmirCrypto.passphraseKey(passphrase, salt: salt) }.value
+                psk = await Task.detached { SsmpCrypto.passphraseKey(passphrase, salt: salt) }.value
             }
             let target: Result<String, Address.Invalid>
             if !host.trimmingCharacters(in: .whitespaces).isEmpty { target = Address.url(host, port) }
             else if !pairing.address.isEmpty { target = Address.url(pairing.address, Address.defaultPort(proxy: pairing.proxy)) }
-            else { throw NetError("This code has no address: enter the Hermes machine's address.") }
+            else { throw NetError("This code has no address: enter the agent's address.") }
             let clean = try target.get()
             // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
             let session = PinnedSession(pin: pairing.tlsPin, proxy: pairing.proxy)
             defer { session.close() }
-            let token = pairing.salt != nil ? IzmirCrypto.apiToken(psk) : nil // lets this device in before pairing
-            _ = try await IzmirApi(clean, http: session, token: token).health()
-            // Post-quantum when Izmir offers it (a fingerprint in the QR) and this system has the algorithms.
+            let token = pairing.salt != nil ? SsmpCrypto.apiToken(psk) : nil // lets this device in before pairing
+            _ = try await SsmpApi(clean, http: session, token: token).health()
+            // Post-quantum when the server offers it (a fingerprint in the QR) and this system has the algorithms.
             let postQuantum = pairing.pqFingerprint != nil && Self.pqSupported
             let device = try EnclaveDeviceKeys.create("purpie-" + UUID().uuidString, postQuantum: postQuantum) // new hardware-held keys
             let paired: PairResult
             do {
-                paired = try await IzmirApi(clean, http: session, token: token).pair(
+                paired = try await SsmpApi(clean, http: session, token: token).pair(
                     pairing, deviceName: UIDevice.current.model, device: device, psk: psk, caps: Self.capabilities)
             } catch {
                 device.delete()
@@ -737,17 +737,17 @@ final class AppModel {
             }
             let old = self.saved.first { $0.id == repairId }
             let typed = name.trimmingCharacters(in: .whitespaces)
-            let label = !typed.isEmpty ? typed : (old?.name ?? URLComponents(string: clean)?.host ?? "Hermes")
+            let label = !typed.isEmpty ? typed : (old?.name ?? URLComponents(string: clean)?.host ?? "Agent")
             let server = SavedServer(id: old?.id ?? UUID().uuidString, name: label, url: clean, deviceId: paired.deviceId,
-                                     sealedKeys: try Secrets.seal(paired.keyring.toJSON()), tlsPin: IzmirCrypto.b64e(pairing.tlsPin),
+                                     sealedKeys: try Secrets.seal(paired.keyring.toJSON()), tlsPin: SsmpCrypto.b64e(pairing.tlsPin),
                                      postQuantum: paired.keyring.pq, tlsProxy: pairing.proxy)
             if let old {
                 self.stopServer(old.id)
-                // Best effort, while the old keys still sign: Izmir revokes the old entry. Left there, an entry
-                // paired with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes izmir revoke`.
+                // Best effort, while the old keys still sign: the server revokes the old entry. Left there, an entry
+                // paired with P-256 could be used by whoever breaks elliptic curves. Not reachable: `hermes sealish revoke`.
                 if let oldApi = self.apis[old.id] { await Self.within(Self.oldEntryWait) { try? await oldApi.revokeSelf() } }
                 self.deleteDeviceKeys(old)
-                await self.dropServerData(old.id) // a new pairing starts from Hermes again
+                await self.dropServerData(old.id) // a new pairing starts from the agent again
             }
             self.saved = self.saved.filter { $0.id != server.id } + [server]
             self.prefs.servers = self.saved
@@ -765,7 +765,7 @@ final class AppModel {
         }
     }
 
-    /// Move a paired server to another address (same Hermes, same keys).
+    /// Move a paired server to another address (same the agent, same keys).
     func saveServerConnection(_ serverId: String, host: String, port: String) {
         task {
             let clean = try Address.url(host, port).get()
@@ -774,7 +774,7 @@ final class AppModel {
             do {
                 _ = try await moved.profiles()
             } catch {
-                throw NetError("Not saved: your Izmir does not answer at \(clean) (\(self.message(error))).")
+                throw NetError("Not saved: your agent does not answer at \(clean) (\(self.message(error))).")
             }
             self.saved = self.saved.map { var s = $0; if s.id == serverId { s.url = clean }; return s }
             self.prefs.servers = self.saved
@@ -785,12 +785,12 @@ final class AppModel {
         }
     }
 
-    /// Forget a server on this device; its entry on Izmir is revoked too when the Hermes can be reached.
+    /// Forget a server on this device; its entry on the server is revoked too when the agent can be reached.
     func forgetServer(_ serverId: String) {
         task {
             self.stopServer(serverId)
-            // Best effort, while the keys still sign: Izmir revokes this device's entry (its ntfy topic goes with it),
-            // so nothing usable stays behind. Limited in time: the Hermes may be unreachable.
+            // Best effort, while the keys still sign: the server revokes this device's entry (its ntfy topic goes with it),
+            // so nothing usable stays behind. Limited in time: the agent may be unreachable.
             if let api = self.apis[serverId] { await Self.within(Self.oldEntryWait) { try? await api.revokeSelf() } }
             if let s = self.saved.first(where: { $0.id == serverId }) { self.deleteDeviceKeys(s) }
             await self.dropServerData(serverId)
@@ -882,13 +882,13 @@ final class AppModel {
         }
     }
 
-    /// Send a recorded voice message (Ogg Opus); Hermes transcribes it with its speech-to-text.
+    /// Send a recorded voice message (Ogg Opus); the agent transcribes it with its speech-to-text.
     func sendVoice(_ serverId: String, _ profile: String, _ conversationId: String, _ bytes: Data) {
         let id = newId()
         Task { await sendBytes(serverId, profile, conversationId, id, name: "voice-\(id).ogg", mime: "audio/ogg", bytes: bytes, caption: "", voice: true) }
     }
 
-    /// Upload a file's bytes and send the message that names it; shown as "sending" until Izmir confirms.
+    /// Upload a file's bytes and send the message that names it; shown as "sending" until the server confirms.
     private func sendBytes(_ serverId: String, _ profile: String, _ conversationId: String, _ id: String, name: String,
                            mime: String, bytes: Data, caption: String, voice: Bool) async {
         let local = ChatItem(id: id, conversationId: conversationId, fromUser: true, type: "file",
@@ -938,15 +938,15 @@ final class AppModel {
 
     /// A file's plain bytes: from the encrypted copy on the device, or downloaded (and kept) first.
     private func fileBytes(_ serverId: String, _ profile: String, _ file: FileRef) async throws -> Data {
-        guard let api = apis[serverId] else { throw NetError("This Hermes is not paired.") }
+        guard let api = apis[serverId] else { throw NetError("This agent is not paired.") }
         guard !file.fileId.isEmpty, !file.key.isEmpty else { throw NetError("This file is not sent yet.") }
-        let key = try IzmirCrypto.b64d(file.key)
+        let key = try SsmpCrypto.b64d(file.key)
         let fileId = file.fileId
         if let kept = await io({ [files = self.files] in files.cached(serverId: serverId, fileId: fileId) }) {
-            return try await io { Result { try IzmirCrypto.unsealFile(key, fileId, kept) } }.get()
+            return try await io { Result { try SsmpCrypto.unsealFile(key, fileId, kept) } }.get()
         }
         let blob = try await api.downloadSealed(profile: profile, fileId: fileId)
-        let plain = try await io { Result { try IzmirCrypto.unsealFile(key, fileId, blob) } }.get() // checked first
+        let plain = try await io { Result { try SsmpCrypto.unsealFile(key, fileId, blob) } }.get() // checked first
         let keep = keepFiles
         await io { [files = self.files] in files.keep(serverId: serverId, fileId: fileId, blob: blob); files.prune(keep) }
         return plain
@@ -982,7 +982,7 @@ final class AppModel {
     /// Total size of downloaded files kept on the device.
     func keptFilesSize() async -> Int64 { await io { [files = self.files] in files.size() } }
 
-    /// Answer a card (approval, question, setting, model, confirmation); it closes when Hermes accepts the answer.
+    /// Answer a card (approval, question, setting, model, confirmation); it closes when the agent accepts the answer.
     func answerCard(_ serverId: String, _ profile: String, _ item: ChatItem, _ value: String) {
         task {
             guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
@@ -995,7 +995,7 @@ final class AppModel {
         }
     }
 
-    /// Rename a profile on the Hermes machine: every paired device shows the new name within a minute.
+    /// Rename a profile on the agent's machine: every paired device shows the new name within a minute.
     func renameProfile(_ serverId: String, _ profile: String, _ name: String) {
         task {
             let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1006,7 +1006,7 @@ final class AppModel {
         }
     }
 
-    /// Stop serving a profile to every paired device (its chats stay on the Hermes machine).
+    /// Stop serving a profile to every paired device (its chats stay on the agent's machine).
     func removeProfile(_ serverId: String, _ profile: String) {
         task {
             guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
@@ -1015,7 +1015,7 @@ final class AppModel {
         }
     }
 
-    /// Rename a conversation (on the Hermes machine; other devices get it through sync).
+    /// Rename a conversation (on the agent's machine; other devices get it through sync).
     func renameConversation(_ serverId: String, _ profile: String, _ conversationId: String, _ title: String) {
         task {
             let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1030,7 +1030,7 @@ final class AppModel {
         }
     }
 
-    /// Delete a conversation on the Hermes machine and here (unsent messages for it are dropped too).
+    /// Delete a conversation on the agent's machine and here (unsent messages for it are dropped too).
     func deleteConversation(_ serverId: String, _ profile: String, _ conversationId: String) {
         task {
             guard let api = self.apis[serverId] else { throw NetError("Server not paired.") }
@@ -1121,7 +1121,7 @@ final class AppModel {
         while !Task.isCancelled {
             guard let api = apis[serverId] else { return }
             do {
-                let health = try await api.healthInfo() // throws when this app and that Izmir cannot talk
+                let health = try await api.healthInfo() // throws when this app and that the server cannot talk
                 applyProfiles(serverId, try await api.profileList())
                 updateServer(serverId) {
                     $0.online = true; $0.problem = nil; $0.unauthorized = false; $0.notice = health.compat.notice
@@ -1139,7 +1139,7 @@ final class AppModel {
                     try? await Task.sleep(for: .seconds(SyncRetry.quick))
                     continue
                 }
-                let rejected = api.revoked(error) // only Izmir's signed "revoked" for this device; other 401s are retried
+                let rejected = api.revoked(error) // only the server's signed "revoked" for this device; other 401s are retried
                 let problem = error is ApiError ? message(error) : "Not reachable: \(message(error))"
                 updateServer(serverId) { s in
                     s.online = false; s.problem = problem; s.unauthorized = rejected
@@ -1214,7 +1214,7 @@ final class AppModel {
                 updateChats(serverId, profile) { $0.apply(out.events) }
                 let goingDown = showNotices(serverId, profile, out.events)
                 typing[key] = Set(out.typing)
-                // A new boot id: Izmir (and the gateway) restarted and is back, whatever notices got through.
+                // A new boot id: the server (and the gateway) restarted and is back, whatever notices got through.
                 let restarted = !out.boot.isEmpty && boots[key].map { $0 != out.boot } == true
                 if !out.boot.isEmpty { boots[key] = out.boot }
                 if restarted { markInterrupted(serverId, profile) }

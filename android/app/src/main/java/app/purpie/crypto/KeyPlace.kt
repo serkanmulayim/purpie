@@ -70,6 +70,6 @@ data class KeyPlaces(
         val copyable = if (postQuantum) " A software key can be copied by malware that fully controls this phone; " +
             "a key in the chip or the trusted environment cannot." else ""
         return "Where this phone keeps this pairing's keys. ${pq}P-256 keys: ${ecc.label}. The encryption keys from " +
-            "Hermes: $sealed.$copyable"
+            "the agent: $sealed.$copyable"
     }
 }

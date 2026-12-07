@@ -4,13 +4,13 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
 private val Context.store by preferencesDataStore(name = "purpie")
 
-/** A paired Hermes (one Izmir listener, any number of profiles) as saved on this phone. */
+/** A paired agent (one the server listener, any number of profiles) as saved on this phone. */
 @Serializable
 data class SavedServer(
     val id: String, // local id
@@ -18,7 +18,7 @@ data class SavedServer(
     val url: String, // base URL
     val deviceId: String, // this phone's id on the server
     val sealedKeys: String, // device key and KEKs (Keyring JSON) sealed with the Keystore key
-    val tlsPin: String, // SHA-256 of Izmir's TLS certificate, base64url (from the pairing QR)
+    val tlsPin: String, // SHA-256 of the server's TLS certificate, base64url (from the pairing QR)
     val postQuantum: Boolean = false, // this pairing is post-quantum (ML-KEM-1024 and ML-DSA-87 next to P-256)
     val pqSoftwareDsa: Boolean = false, // post-quantum pairing whose ML-DSA key is not in the Keystore (it has none)
     val pqNoticeClosed: String = "", // PqNotice.stamp under which the "pair again for PQC" notice was closed
@@ -42,7 +42,7 @@ class Prefs(private val context: Context) {
     private val outboxKey = stringPreferencesKey("outbox") // JSON list of OutboxItem, sealed with the Keystore key
     private val cacheLimitKey = stringPreferencesKey("cache_limit") // messages kept per chat on the phone
     private val keepFilesKey = stringPreferencesKey("keep_files") // how long downloaded files stay (KeepFiles)
-    private val selectedKey = stringPreferencesKey("selected_server") // Hermes shown on Home
+    private val selectedKey = stringPreferencesKey("selected_server") // the agent shown on Home
     private val paletteKey = stringPreferencesKey("chat_palette") // ChatPalette name
     private val notifyKey = stringPreferencesKey("notify") // "replies,approvals,scheduled,background,ntfy" flags as 0/1
     private val waitKey = stringPreferencesKey("notify_wait_minutes") // background wait, minutes
@@ -51,12 +51,12 @@ class Prefs(private val context: Context) {
 
     /** Saved servers. */
     suspend fun servers(): List<SavedServer> =
-        context.store.data.first()[serversKey]?.let { runCatching { IzmirApi.json.decodeFromString<List<SavedServer>>(it) }.getOrNull() }
+        context.store.data.first()[serversKey]?.let { runCatching { SsmpApi.json.decodeFromString<List<SavedServer>>(it) }.getOrNull() }
             ?: emptyList()
 
     /** Replace the saved servers. */
     suspend fun saveServers(list: List<SavedServer>) {
-        context.store.edit { it[serversKey] = IzmirApi.json.encodeToString(list) }
+        context.store.edit { it[serversKey] = SsmpApi.json.encodeToString(list) }
     }
 
     /** The app's color design. */
@@ -98,10 +98,10 @@ class Prefs(private val context: Context) {
         }
     }
 
-    /** The Hermes last selected on Home. */
+    /** The agent last selected on Home. */
     suspend fun selectedServer(): String? = context.store.data.first()[selectedKey]
 
-    /** Remember the Hermes selected on Home (null forgets it). */
+    /** Remember the agent selected on Home (null forgets it). */
     suspend fun saveSelectedServer(id: String?) {
         context.store.edit { if (id == null) it.remove(selectedKey) else it[selectedKey] = id }
     }
@@ -110,12 +110,12 @@ class Prefs(private val context: Context) {
     suspend fun outbox(): List<OutboxItem> {
         val stored = context.store.data.first()[outboxKey] ?: return emptyList()
         val text = Secrets.open(stored) ?: stored
-        return runCatching { IzmirApi.json.decodeFromString<List<OutboxItem>>(text) }.getOrNull() ?: emptyList()
+        return runCatching { SsmpApi.json.decodeFromString<List<OutboxItem>>(text) }.getOrNull() ?: emptyList()
     }
 
     /** Replace the outbox, sealed with the Keystore key (it holds message text). */
     suspend fun saveOutbox(list: List<OutboxItem>) {
-        context.store.edit { it[outboxKey] = Secrets.seal(IzmirApi.json.encodeToString(list)) }
+        context.store.edit { it[outboxKey] = Secrets.seal(SsmpApi.json.encodeToString(list)) }
     }
 
     /** Messages kept per chat on the phone. */

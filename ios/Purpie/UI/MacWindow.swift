@@ -1,13 +1,13 @@
 import PurpieKit
 import SwiftUI
 
-/// The Mac app's main window, as in desktop chat apps: on the left the paired Hermes (a menu), its profiles (one
+/// The Mac app's main window, as in desktop chat apps: on the left the paired agent (a menu), its profiles (one
 /// row each, in a section that folds) and the chats of the chosen profile; on the right the open chat. The iPhone and iPad show these
 /// three levels as three screens instead (Home, the chat list, the chat).
 struct MacWindow: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
-    @State private var lastProfile: [String: String] = [:] // Hermes id → the profile last shown for it
+    @State private var lastProfile: [String: String] = [:] // the agent id → the profile last shown for it
     @State private var renaming: ProfileUi? // profile whose rename dialog is open
     @State private var removing: ProfileUi? // profile whose remove dialog is open
     @State private var newName = "" // typed name
@@ -15,12 +15,12 @@ struct MacWindow: View {
     private static let sidebarWidth: CGFloat = 330 // width of the left column
 
     var body: some View {
-        // A chat opened from a notification can belong to another Hermes than the chosen one: show that one then.
+        // A chat opened from a notification can belong to another agent than the chosen one: show that one then.
         let server = model.servers.first { $0.id == shown.server ?? model.selectedServerId } ?? model.servers.first
         let profile = server.flatMap { s in s.profiles.first { $0.id == shown.profile ?? lastProfile[s.id] } ?? s.profiles.first }
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                TopBar(title: { HermesPicker(selected: server) }, actions: {
+                TopBar(title: { AgentPicker(selected: server) }, actions: {
                     Button { model.go(.settings(back: model.screen)) } label: {
                         Image(systemName: "gearshape").font(.title3).frame(width: 40, height: 40)
                     }
@@ -39,7 +39,7 @@ struct MacWindow: View {
         }
     }
 
-    /// The Hermes, profile and chat the current screen names (nil where it names none).
+    /// The agent, profile and chat the current screen names (nil where it names none).
     private var shown: (server: String?, profile: String?, chat: String?) {
         switch model.screen {
         case let .conversations(s, p): return (s, p, nil)
@@ -48,7 +48,7 @@ struct MacWindow: View {
         }
     }
 
-    /// Under the Hermes menu: why it is not reachable (if so), the profiles, and the chosen profile's chats.
+    /// Under the agent menu: why it is not reachable (if so), the profiles, and the chosen profile's chats.
     @ViewBuilder private func sidebar(_ s: ServerUi, _ profile: ProfileUi?) -> some View {
         if !s.online {
             Text(s.problem ?? "Connecting…").font(.footnote).foregroundStyle(.red)
@@ -108,7 +108,7 @@ struct MacWindow: View {
         }
     }
 
-    /// The right side: the open chat, what to do about a Hermes that cannot be used, or a hint.
+    /// The right side: the open chat, what to do about an agent that cannot be used, or a hint.
     @ViewBuilder private func detail(_ server: ServerUi?) -> some View {
         if case let .chat(s, p, chat) = model.screen {
             ChatScreen(serverId: s, profile: p, conversationId: chat).id(chat)

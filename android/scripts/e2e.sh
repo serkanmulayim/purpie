@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs Purpie Android's UI tests against a real Izmir: the echo gateway (izmir/tools/echo_gateway.py) answers
-# instead of a model. Finds or downloads Izmir and hermes-agent (at Izmir's pinned commit), prepares Hermes's test
+# Runs Purpie Android's UI tests against a real Sealish: the echo gateway (sealish/tools/echo_gateway.py) answers
+# instead of a model. Finds or downloads Sealish and hermes-agent (at Sealish's pinned commit), prepares Hermes's test
 # environment, starts the gateway, makes the pairing codes, runs the tests on a running emulator and stops
 # everything again. The build removes Purpie (debug) from that emulator when the tests end.
 #
 #   android/scripts/e2e.sh                                   # the running emulator
 #   ANDROID_SERIAL=emulator-5556 android/scripts/e2e.sh      # one of several
-#   IZMIR_DIR=… HERMES_AGENT_DIR=… android/scripts/e2e.sh    # existing checkouts
+#   SEALISH_DIR=… HERMES_AGENT_DIR=… android/scripts/e2e.sh    # existing checkouts
 #   ONLY=approvalCard android/scripts/e2e.sh                 # one test
 #   TIMEOUT_SCALE=3 RETRIES=1 android/scripts/e2e.sh         # slow machines (CI): longer waits, failed tests run once more
 set -euo pipefail
@@ -14,7 +14,7 @@ set -euo pipefail
 ANDROID="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$ANDROID/.." && pwd)"
 WORK="${WORK:-$ANDROID/build/e2e}" # downloads, the gateway's home and logs
-PORT="${PORT:-8797}" # not Izmir's default 8790: the iOS tests use that one
+PORT="${PORT:-8797}" # not Sealish's default 8790: the iOS tests use that one
 TESTS=app.purpie.EchoFlowTest
 CODES_PER_TEST=3 # as EchoTestCase.CODES_PER_TEST
 mkdir -p "$WORK"
@@ -34,20 +34,20 @@ checkout() {
     fi
 }
 
-# Izmir: an explicit checkout, the sibling of this repo, or a download of main.
-IZMIR="${IZMIR_DIR:-}"
-[ -z "$IZMIR" ] && [ -d "$REPO/../izmir/tools" ] && IZMIR="$(cd "$REPO/../izmir" && pwd)"
-if [ -z "$IZMIR" ]; then
-    IZMIR="$WORK/izmir"
-    checkout "$IZMIR" https://github.com/serkanmulayim/izmir.git main
+# Sealish: an explicit checkout, the sibling of this repo, or a download of main.
+SEALISH="${SEALISH_DIR:-}"
+[ -z "$SEALISH" ] && [ -d "$REPO/../sealish/tools" ] && SEALISH="$(cd "$REPO/../sealish" && pwd)"
+if [ -z "$SEALISH" ]; then
+    SEALISH="$WORK/sealish"
+    checkout "$SEALISH" https://github.com/serkanmulayim/sealish.git main
 fi
 
-# hermes-agent: an explicit checkout, the sibling one, or a download at Izmir's pin.
+# hermes-agent: an explicit checkout, the sibling one, or a download at Sealish's pin.
 AGENT="${HERMES_AGENT_DIR:-}"
-[ -z "$AGENT" ] && [ -d "$IZMIR/../hermes-agent/hermes_cli" ] && AGENT="$(cd "$IZMIR/../hermes-agent" && pwd)"
+[ -z "$AGENT" ] && [ -d "$SEALISH/../hermes-agent/hermes_cli" ] && AGENT="$(cd "$SEALISH/../hermes-agent" && pwd)"
 if [ -z "$AGENT" ]; then
     AGENT="$WORK/hermes-agent"
-    checkout "$AGENT" https://github.com/NousResearch/hermes-agent.git "$(tr -d '[:space:]' < "$IZMIR/tests/hermes-agent.pin")"
+    checkout "$AGENT" https://github.com/NousResearch/hermes-agent.git "$(tr -d '[:space:]' < "$SEALISH/tests/hermes-agent.pin")"
 fi
 
 # Hermes's isolated test environment (quick when it is already current), and its Python.
@@ -69,7 +69,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Start the gateway and wait for its pairing text (it prints one at every start). The tests pair more often
-# than Izmir allows per minute (10), so the gateway gets a higher limit. Each start has its own log
+# than Sealish allows per minute (10), so the gateway gets a higher limit. Each start has its own log
 # (gateway-1.log, gateway-2.log, …); gateway.log points to the current one.
 rm -f "$WORK"/gateway*.log
 NTFY_APP_URL=https://purpie-e2e.example.ts.net:8443 # what the gateway tells phones; no server is there
@@ -81,12 +81,12 @@ start_gateway() {
     # The ntfy notifications are on for the Settings test, with no ntfy program: phones get their topic, the test
     # notification answers "not sent", and nothing is posted anywhere.
     (cd "$AGENT" && OPENROUTER_API_KEY="" OPENAI_API_KEY="" ANTHROPIC_API_KEY="" PYTHONPATH="$AGENT" \
-        exec "$PY" -u "$IZMIR/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5 --pair-limit 1000 \
+        exec "$PY" -u "$SEALISH/tools/echo_gateway.py" --port "$PORT" --home "$HOME_DIR" --delay 0.5 --pair-limit 1000 \
         --ecc-only-phones \
         --notifications "$NTFY_APP_URL") >"$log" 2>&1 &
     echo $! >"$WORK/gateway.pid"
     for _ in $(seq 1 60); do
-        grep -q "izmir1\." "$log" 2>/dev/null && return 0
+        grep -q "ssmp1\." "$log" 2>/dev/null && return 0
         kill -0 "$(cat "$WORK/gateway.pid")" 2>/dev/null || break
         sleep 1
     done

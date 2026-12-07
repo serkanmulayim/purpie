@@ -30,7 +30,7 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.purpie.crypto.IzmirCrypto
+import app.purpie.crypto.SsmpCrypto
 import app.purpie.data.ChatPalette
 import app.purpie.data.LockAfter
 import app.purpie.data.PqNotice
@@ -47,7 +47,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class EchoFlowTest : EchoTestCase() {
     /** Pairing by hand: the pairing text and the address typed in, then Home shows the profile; Settings lists the
-     * paired Izmir by its address. */
+     * paired the server by its address. */
     @Test
     fun pairByHandShowsTheProfile() {
         launch()
@@ -81,7 +81,7 @@ class EchoFlowTest : EchoTestCase() {
         tapIcon("Close")
     }
 
-    /** An approval card arrives, a tap answers it, and Hermes gets the answer. */
+    /** An approval card arrives, a tap answers it, and the agent gets the answer. */
     @Test
     fun approvalCard() {
         launch()
@@ -93,7 +93,7 @@ class EchoFlowTest : EchoTestCase() {
         waitForText("Approval answer")
     }
 
-    /** A multiple-choice question: a tap on an option is what Hermes receives. */
+    /** A multiple-choice question: a tap on an option is what the agent receives. */
     @Test
     fun choiceCard() {
         launch()
@@ -132,7 +132,7 @@ class EchoFlowTest : EchoTestCase() {
         assertEquals("the viewer gets the decrypted file", FILE_TEXT, content)
     }
 
-    /** Slash commands: typing "/" lists Hermes's commands; a picked one is completed in the box. */
+    /** Slash commands: typing "/" lists the agent's commands; a picked one is completed in the box. */
     @Test
     fun slashCommands() {
         launch()
@@ -187,7 +187,7 @@ class EchoFlowTest : EchoTestCase() {
     }
 
     /**
-     * A profile can be renamed from Home (long-press): the name is saved on the Hermes machine without the spaces
+     * A profile can be renamed from Home (long-press): the name is saved on the agent's machine without the spaces
      * around it, Home shows it at once and after a restart of the app, and a blank name cannot be saved.
      */
     @Test
@@ -207,7 +207,7 @@ class EchoFlowTest : EchoTestCase() {
         relaunch()
         waitForHome()
         wait(hasText(renamed), 20, "the new name is kept after a restart")
-        // A long name is cut at 40 characters, the longest Izmir accepts.
+        // A long name is cut at 40 characters, the longest the server accepts.
         wait(profileRow).performTouchInput { longClick() }
         tap("Rename")
         assertEquals(renamed, typed(wait(hasSetTextAction(), 5)))
@@ -294,10 +294,10 @@ class EchoFlowTest : EchoTestCase() {
     }
 
     /**
-     * Settings: the switch "Notify through ntfy" asks Izmir for this phone's own topic (the echo gateway has the
+     * Settings: the switch "Notify through ntfy" asks the server for this phone's own topic (the echo gateway has the
      * notifications on without an ntfy program, see e2e.sh). The server and topic can be copied, the button opens
      * the ntfy app at exactly that server and topic, the test says why nothing was sent, the topic is the same
-     * after a restart, and turning the switch off makes Izmir forget it: on again gives a new topic.
+     * after a restart, and turning the switch off makes the server forget it: on again gives a new topic.
      */
     @Test
     fun ntfySettings() {
@@ -308,7 +308,7 @@ class EchoFlowTest : EchoTestCase() {
         tap(NTFY_SWITCH)
         waitForText("Server: $server")
         val topic = ntfyTopic()
-        assertTrue("not a topic Izmir makes: $topic", Regex("^izmir-[a-z0-9]{12}$").matches(topic))
+        assertTrue("not a topic the agent makes: $topic", Regex("^sealish-[a-z0-9]{12}$").matches(topic))
         tap("Copy topic")
         assertEquals(topic, clipboardText())
         tap("Copy server")
@@ -318,16 +318,16 @@ class EchoFlowTest : EchoTestCase() {
         Intents.intended(allOf(hasAction(Intent.ACTION_VIEW),
             hasData(Uri.parse("ntfy://purpie-e2e.example.ts.net:8443/$topic?display=Purpie"))))
         tap("Send a test notification")
-        waitForText("Not sent: no ntfy program at") // Izmir's own reason reaches the person
+        waitForText("Not sent: no ntfy program at") // the server's own reason reaches the person
         relaunch()
         waitForHome()
         tapIcon("Settings")
         waitForText("Topic: $topic") // still on, and the same topic
-        tap(NTFY_SWITCH) // off: the details go away and Izmir forgets the topic
-        waitGone(textWith("Topic: izmir-"))
+        tap(NTFY_SWITCH) // off: the details go away and the server forgets the topic
+        waitGone(textWith("Topic: sealish-"))
         tap(NTFY_SWITCH)
-        waitForText("Topic: izmir-")
-        assertFalse("Izmir kept the topic of a phone that turned its notifications off", ntfyTopic() == topic)
+        waitForText("Topic: sealish-")
+        assertFalse("The agent kept the topic of a phone that turned its notifications off", ntfyTopic() == topic)
     }
 
     /** A tap on an ntfy notification (the link purpie://open) brings the paired app to the front, on Home. */
@@ -348,7 +348,7 @@ class EchoFlowTest : EchoTestCase() {
         assertTrue(shows(profileRow))
     }
 
-    /** Hermes restarts: the chat says "Back online" when it answers again, and a new message is echoed. */
+    /** the agent restarts: the chat says "Back online" when it answers again, and a new message is echoed. */
     @Test
     fun restartShowsStatusLines() {
         launch()
@@ -363,22 +363,22 @@ class EchoFlowTest : EchoTestCase() {
         waitForEcho(after, 40)
     }
 
-    /** Forgetting the Hermes removes it and its chats; the app is back at Add a Hermes. */
+    /** Forgetting the agent removes it and its chats; the app is back at Add an agent. */
     @Test
-    fun forgetHermes() {
+    fun forgetAgent() {
         launch()
         pairByHand()
         openServerSettings()
-        tap("Forget this Hermes")
+        tap("Forget this agent")
         tap("Forget")
-        wait(pairingField, 15, "back at Add a Hermes")
+        wait(pairingField, 15, "back at Add an agent")
     }
 
-    /** Post-quantum pairing (Android 17 or newer; Izmir always offers it): a chat works, and after a restart of
+    /** Post-quantum pairing (Android 17 or newer; the server always offers it): a chat works, and after a restart of
      * the app (the stored keys are read back) Settings shows the mode. */
     @Test
     fun postQuantumPairing() {
-        assumeTrue("Post-quantum pairing needs Android 17 or newer.", Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK)
+        assumeTrue("Post-quantum pairing needs Android 17 or newer.", Build.VERSION.SDK_INT >= SsmpCrypto.PQ_MIN_SDK)
         launch()
         pairByHand()
         openNewChat()
@@ -416,7 +416,7 @@ class EchoFlowTest : EchoTestCase() {
      * nothing is blocked. Pairing again from Settings then gives a pairing with PQC, and no notice. */
     @Test
     fun pairAgainNoticeWhenThePhoneSupportsPqc() {
-        assumeTrue("PQC needs Android 17 or newer.", Build.VERSION.SDK_INT >= IzmirCrypto.PQ_MIN_SDK)
+        assumeTrue("PQC needs Android 17 or newer.", Build.VERSION.SDK_INT >= SsmpCrypto.PQ_MIN_SDK)
         val notice = hasText(PqNotice.TEXT)
         pairAsOlderSystem()
         assertFalse(shows(notice))
@@ -432,7 +432,7 @@ class EchoFlowTest : EchoTestCase() {
         tapIcon("Back")
         tapIcon("Back")
         waitForHome()
-        // Settings shows the same notice; its button opens the pair-again screen of that Hermes.
+        // Settings shows the same notice; its button opens the pair-again screen of that agent.
         tapIcon("Settings")
         wait(notice)
         tap("Pair again")
@@ -453,7 +453,7 @@ class EchoFlowTest : EchoTestCase() {
         // The Settings line still says how to get PQC, and pairing again there gives it.
         openServerSettings()
         assertFalse(shows(notice))
-        waitForText("This phone and this Hermes support PQC: tap Pair again to use it.")
+        waitForText("This phone and this agent support PQC: tap Pair again to use it.")
         tap("Pair again")
         wait(pairingField, 15).performTextInput(nextCode())
         waitForText("Pairs with post-quantum cryptography (PQC).")
@@ -465,7 +465,7 @@ class EchoFlowTest : EchoTestCase() {
     }
 
     /** This phone's ntfy topic as Settings shows it now. */
-    private fun ntfyTopic(): String = wait(textStartsWith("Topic: izmir-")).fetchSemanticsNode().config
+    private fun ntfyTopic(): String = wait(textStartsWith("Topic: sealish-")).fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.Text).orEmpty().first { it.text.startsWith("Topic: ") }.text.removePrefix("Topic: ")
 
     /** What the clipboard holds now. */
@@ -479,7 +479,7 @@ class EchoFlowTest : EchoTestCase() {
         return text
     }
 
-    /** From Home: Settings, then the page of the paired Hermes. */
+    /** From Home: Settings, then the page of the paired agent. */
     private fun openServerSettings() {
         tapIcon("Settings")
         tap(textWith("$host:$port") and hasClickAction())
@@ -489,7 +489,7 @@ class EchoFlowTest : EchoTestCase() {
     /** Start as a phone older than Android 17 and pair from the usual kind of code: the pairing screen says that
      * this phone pairs without PQC. Ends on Home. */
     private fun pairAsOlderSystem() {
-        TestHooks.sdk = IzmirCrypto.PQ_MIN_SDK - 1
+        TestHooks.sdk = SsmpCrypto.PQ_MIN_SDK - 1
         launch()
         wait(pairingField, 30).performTextInput(nextCode())
         waitForText("Pairs without post-quantum cryptography (PQC): this phone uses P-256")

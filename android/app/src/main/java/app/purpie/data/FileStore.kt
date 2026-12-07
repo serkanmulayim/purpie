@@ -14,7 +14,7 @@ enum class KeepFiles(val label: String, val days: Int?) {
 }
 
 /**
- * Downloaded files, kept in app-private storage exactly as Izmir sends them (encrypted), one folder per server.
+ * Downloaded files, kept in app-private storage exactly as the server sends them (encrypted), one folder per server.
  * A plain copy exists only briefly, in a private temporary folder, while another app opens or receives it.
  * Old files go after the "keep files" time, and the oldest when the total passes [MAX_BYTES].
  */

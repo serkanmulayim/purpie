@@ -141,9 +141,9 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
         saving = null
     }
     val typing = state.typing[key].orEmpty().contains(conversationId)
-    // On screen: Hermes's messages here are read, including ones that arrive while it stays open.
-    val newestFromHermes = state.chats[key]?.newest(conversationId) ?: 0.0
-    LaunchedEffect(newestFromHermes) { vm.markRead(serverId, profile, conversationId) }
+    // On screen: the agent's messages here are read, including ones that arrive while it stays open.
+    val newestFromAgent = state.chats[key]?.newest(conversationId) ?: 0.0
+    LaunchedEffect(newestFromAgent) { vm.markRead(serverId, profile, conversationId) }
     val listState = rememberLazyListState()
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) } // message box
     val input = field.text
@@ -216,7 +216,7 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 item(key = "typing") {
-                    if (typing) Text("${prof?.name ?: "Hermes"} is typing…", style = MaterialTheme.typography.bodyMedium,
+                    if (typing) Text("${prof?.name ?: "Agent"} is typing…", style = MaterialTheme.typography.bodyMedium,
                         fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(4.dp))
                 }
@@ -237,7 +237,7 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                     Spacer(Modifier.height(10.dp))
                 }
                 item(key = "older") {
-                    // At the top: scrolling up to it (or tapping it) fetches the previous page from Hermes.
+                    // At the top: scrolling up to it (or tapping it) fetches the previous page from the agent.
                     if (!olderDone && bubbles.isNotEmpty()) {
                         LaunchedEffect(bubbles.firstOrNull()?.id, userScrolled) {
                             if (userScrolled) vm.loadOlder(serverId, profile, conversationId)
@@ -280,7 +280,7 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
                 voice = prof?.voice == true, recordingSeconds = recordingSeconds, recordingLocked = recordingLocked,
                 onVoiceUnavailable = {
                     android.widget.Toast.makeText(context, "Voice messages are off for this profile. Turn them on " +
-                        "in Hermes (hermes izmir voice on).", android.widget.Toast.LENGTH_LONG).show()
+                        "in the agent (Hermes: hermes sealish voice on).", android.widget.Toast.LENGTH_LONG).show()
                 },
                 onRecordStart = {
                     if (androidx.core.content.ContextCompat.checkSelfPermission(context,
@@ -322,11 +322,11 @@ fun ChatScreen(state: UiState, serverId: String, profile: String, conversationId
     }
 }
 
-/** How long "Back online" stays after Hermes answers again (milliseconds). */
+/** How long "Back online" stays after the agent answers again (milliseconds). */
 private const val BACK_ONLINE_MS = 5_000L
 
 /**
- * Thin status lines above the message box (not messages, never stored): whether Hermes answers, is restarting or is
+ * Thin status lines above the message box (not messages, never stored): whether the agent answers, is restarting or is
  * back online, and whether this chat's last message failed to send or was cut off by a restart.
  */
 @Composable
@@ -343,8 +343,8 @@ private fun StatusLines(prof: ProfileUi?, items: List<ChatItem>, unanswered: Boo
     val ok = androidx.compose.ui.graphics.Color(0xFF2E9E5B)
     val status: Pair<String, androidx.compose.ui.graphics.Color>? = when {
         prof == null -> null
-        prof.restarting -> "↻ Hermes is restarting…" to quiet
-        !prof.online && prof.problem != null -> "● Hermes is not reachable" to error
+        prof.restarting -> "↻ The agent is restarting…" to quiet
+        !prof.online && prof.problem != null -> "● The agent is not reachable" to error
         now - backAt < BACK_ONLINE_MS -> "✓ Back online" to ok
         else -> null
     }
@@ -352,7 +352,7 @@ private fun StatusLines(prof: ProfileUi?, items: List<ChatItem>, unanswered: Boo
     val chatLine: String? = when {
         last?.fromUser == true && last.delivery == Delivery.FAILED -> "Could not send your last message. Tap it to retry."
         unanswered && app.purpie.data.unansweredTurn(items) != null ->
-            "Your last message wasn't answered (Hermes restarted). Send it again or ask to continue."
+            "Your last message wasn't answered (the agent restarted). Send it again or ask to continue."
         else -> null
     }
     listOfNotNull(status, chatLine?.let { it to quiet }).forEach { (text, color) ->
@@ -362,7 +362,7 @@ private fun StatusLines(prof: ProfileUi?, items: List<ChatItem>, unanswered: Boo
     }
 }
 
-/** Bubble id → that turn's metrics, for the user message and every Hermes bubble that answers it. */
+/** Bubble id → that turn's metrics, for the user message and every agent bubble that answers it. */
 internal fun metricsByBubble(items: List<ChatItem>): Map<String, Metrics> {
     val byTurn = items.mapNotNull { it.metrics }.associateBy { it.replyTo }
     val turnOf = mutableMapOf<String, String>() // bubble id → user message id that started its turn
@@ -383,7 +383,7 @@ private fun clock(order: Double): String =
 
 /**
  * One message. Yours: a bubble in the palette's "user" color on the right, with time and delivery status.
- * Hermes's: Markdown in a bubble in the palette's "agent" color on the left. Long-press opens [onLongPress].
+ * the agent's: Markdown in a bubble in the palette's "agent" color on the left. Long-press opens [onLongPress].
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -402,7 +402,7 @@ private fun Bubble(item: ChatItem, hasStats: Boolean, onRetry: () -> Unit, onInf
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
             val failed = item.delivery == Delivery.FAILED
-            // 🎤 marks a message that was spoken (the text Hermes heard in the user's voice message).
+            // 🎤 marks a message that was spoken (the text the agent heard in the user's voice message).
             val stamp = listOf(if (item.spoken) "🎤" else "", clock(item.order), item.delivery.label)
                 .filter { it.isNotEmpty() }.joinToString("  ")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -621,7 +621,7 @@ private fun describePicked(context: android.content.Context, uri: Uri): Picked {
 
 /** A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
  * message plays in the app instead ([playing]: it is playing now; tap again to stop). The user's own voice message
- * ([item]) shows "converting to text" until Hermes's text replaces it, or for a minute when none comes. */
+ * ([item]) shows "converting to text" until the agent's text replaces it, or for a minute when none comes. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit,
@@ -674,7 +674,7 @@ private fun FileContent(file: FileRef, playing: Boolean, onOpen: () -> Unit, onL
 private fun sizeText(bytes: Long): String =
     if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
 
-/** The tiny base64url JPEG preview Izmir sends with images, or null. */
+/** The tiny base64url JPEG preview the server sends with images, or null. */
 private fun decodeThumb(b64: String): ImageBitmap? = runCatching {
     val bytes = Base64.decode(b64, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
@@ -717,7 +717,7 @@ private fun StatsSheet(item: ChatItem, metrics: Metrics, onDismiss: () -> Unit) 
     }
 }
 
-/** A card from Hermes: an approval, a question, a setting or model picker, or a confirmation; one button per
+/** A card from the agent: an approval, a question, a setting or model picker, or a confirmation; one button per
  * option (models grouped by provider, a group opens on tap). */
 @Composable
 private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (String) -> Unit) {
@@ -732,7 +732,7 @@ private fun CardBubble(item: ChatItem, card: Card, enabled: Boolean, onAnswer: (
                 "choice" -> "Setting"
                 "model" -> "Model"
                 "confirm" -> "Confirm"
-                else -> "Hermes asks"
+                else -> "The agent asks"
             }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             AgentText { Markdown(content = item.text) }
             if (open) {

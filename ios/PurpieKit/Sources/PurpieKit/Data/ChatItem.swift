@@ -1,6 +1,6 @@
 import Foundation
 
-/// Per-reply numbers sent by the Izmir plugin (message type `metrics`).
+/// Per-reply numbers sent by the agent plugin (message type `metrics`).
 public struct Metrics: Equatable, Sendable {
     public var replyTo: String // user message id this turn answers
     public var turnSeconds: Double? // time to respond
@@ -41,7 +41,7 @@ public struct CardOption: Equatable, Sendable, Hashable {
     public var group = "" // heading it is listed under (a model's provider)
 }
 
-/// An approval or multiple-choice question from Hermes, answered with a tap.
+/// An approval or multiple-choice question from the agent, answered with a tap.
 public struct Card: Equatable, Sendable {
     public let kind: String // "approval", "clarify", "choice" (a setting), "model" or "confirm" (a slash command)
     public let options: [CardOption] // buttons
@@ -58,7 +58,7 @@ public struct FileRef: Equatable, Sendable {
     public let mime: String // content type
     public let size: Int64 // bytes
     public let caption: String // text sent with it
-    public let thumb: String? // tiny base64url JPEG preview of an image (Hermes's images only)
+    public let thumb: String? // tiny base64url JPEG preview of an image (the agent's images only)
     public let voice: Bool // a voice note
 
     /// A file reference from its parts.
@@ -79,8 +79,8 @@ public struct FileRef: Equatable, Sendable {
 public enum Delivery: String, Sendable {
     case sending = "🕓 Sending" // not yet stored on the server (offline or in flight)
     case sent = "✓ Sent" // stored on the server
-    case delivered = "✓✓ Delivered" // handed to Hermes
-    case failed = "⚠ Not sent · tap to retry" // the server refused it or Hermes could not take it
+    case delivered = "✓✓ Delivered" // handed to the agent
+    case failed = "⚠ Not sent · tap to retry" // the server refused it or the agent could not take it
 
     /// Text shown under the bubble.
     public var label: String { rawValue }
@@ -110,7 +110,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     public var delivery: Delivery = .sent // only meaningful for the user's messages
     public var card: Card? = nil // set when type == card
     public var file: FileRef? = nil // set when type == file
-    public var spoken = false // the user's voice message as text (Izmir's type transcript; shown as text)
+    public var spoken = false // the user's voice message as text (the server's type transcript; shown as text)
 
     /// An item from its parts.
     public init(id: String, conversationId: String, fromUser: Bool, type: String, text: String, order: Double,
@@ -130,7 +130,7 @@ public struct ChatItem: Equatable, Sendable, Identifiable {
     }
 
     /// How many seconds this message still shows "converting to text" at [now] (epoch seconds): only the user's
-    /// own voice message that Izmir has accepted, for [voiceConvertSeconds] after it was sent. Hermes normally
+    /// own voice message that the server has accepted, for [voiceConvertSeconds] after it was sent. The agent normally
     /// turns it into text (a message of type transcript with the same id) within moments; 0 = not converting, or
     /// no text came in time.
     public func convertingLeft(now: Double) -> Double {
@@ -153,7 +153,7 @@ public func chatItemOf(_ m: MessageOut) -> ChatItem {
     case "text":
         return ChatItem(id: m.id, conversationId: m.conversationId, fromUser: fromUser, type: "text",
                         text: body["text"]?.string ?? "", order: m.created, delivery: delivery)
-    case "transcript": // the user's voice message once Hermes has turned it into text: shown like the user's text
+    case "transcript": // the user's voice message once the agent has turned it into text: shown like the user's text
         return ChatItem(id: m.id, conversationId: m.conversationId, fromUser: fromUser, type: "text",
                         text: body["text"]?.string ?? "", order: m.created, delivery: delivery, spoken: true)
     case "file":
@@ -193,7 +193,7 @@ public func chatItemOf(_ m: MessageOut) -> ChatItem {
     }
 }
 
-/// Bubble id → that turn's metrics, for the user message and every Hermes bubble that answers it.
+/// Bubble id → that turn's metrics, for the user message and every agent bubble that answers it.
 public func metricsByBubble(_ items: [ChatItem]) -> [String: Metrics] {
     var byTurn: [String: Metrics] = [:]
     for m in items.compactMap(\.metrics) { byTurn[m.replyTo] = m }

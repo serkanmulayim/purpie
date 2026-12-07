@@ -20,9 +20,9 @@ data class ChatColors(
     val surface: Color, // top bars, input field, sheets
     val user: Color, // your bubbles
     val onUser: Color, // text on your bubbles
-    val agent: Color, // Hermes's bubbles
-    val onAgent: Color, // text on Hermes's bubbles
-    val agentCode: Color, // code blocks and tables inside Hermes's bubbles
+    val agent: Color, // the agent's bubbles
+    val onAgent: Color, // text on the agent's bubbles
+    val agentCode: Color, // code blocks and tables inside the agent's bubbles
     val accent: Color, // buttons, links, section titles
     val accentContainer: Color, // light accent fills (avatars, chips)
     val onAccentContainer: Color, // text on accent fills
@@ -82,7 +82,7 @@ private val AppTypography = Typography().let { base ->
     )
 }
 
-/** Hermes's replies: the same system font as your messages, with a little more line height for long answers. */
+/** the agent's replies: the same system font as your messages, with a little more line height for long answers. */
 private val AgentTypography = AppTypography.let { base ->
     base.copy(
         bodyLarge = base.bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp),
@@ -105,13 +105,13 @@ fun PurpieTheme(palette: ChatPalette, content: @Composable () -> Unit) {
     }
 }
 
-/** Content inside a Hermes bubble: its text color, and code blocks and tables in the bubble's code color. */
+/** Content inside an agent bubble: its text color, and code blocks and tables in the bubble's code color. */
 @Composable
 fun AgentText(content: @Composable () -> Unit) {
     val c = LocalChatColors.current
     val scheme = MaterialTheme.colorScheme.copy(onSurface = c.onAgent, onBackground = c.onAgent,
         onSurfaceVariant = c.onAgent.copy(alpha = 0.8f), surfaceVariant = c.agentCode, surface = c.agent)
-    // Links in Hermes's text open only when they are web or mail links (see Links).
+    // Links in the agent's text open only when they are web or mail links (see Links).
     val system = androidx.compose.ui.platform.LocalUriHandler.current
     val links = androidx.compose.runtime.remember(system) {
         object : androidx.compose.ui.platform.UriHandler {

@@ -25,7 +25,7 @@ struct NotifyTextTests {
         #expect(reply == NotifyContent(conversationId: "c1", title: "Home", text: "New message", card: false))
         let approval = NotifyText.content(msg("agent", "card", #"{"kind":"approval","state":"open","text":"Run rm -rf /srv?"}"#),
                                           profileName: "Home", titles: ["c1": "Door codes"], prefs: NotifyPrefs(), locked: true)
-        #expect(approval == NotifyContent(conversationId: "c1", title: "Home", text: "Hermes is waiting for your answer", card: true))
+        #expect(approval == NotifyContent(conversationId: "c1", title: "Home", text: "The agent is waiting for your answer", card: true))
         #expect(NotifyText.content(msg("agent", "file", #"{"name":"passwords.txt"}"#), profileName: "Home", titles: [:],
                                    prefs: NotifyPrefs(), locked: true)?.text == "New message")
     }

@@ -31,7 +31,7 @@ public struct ServerChats: Equatable, Sendable {
     /// Conversations, most recent first.
     public func conversationList() -> [ConversationUi] { conversations.values.sorted { $0.updated > $1.updated } }
 
-    /// Hermes's messages, files and cards in a conversation newer than its read marker or the profile's baseline
+    /// the agent's messages, files and cards in a conversation newer than its read marker or the profile's baseline
     /// ([seen]: conversation id → read up to, "" → baseline).
     public func unread(_ conversationId: String, seen: [String: Double]) -> Int {
         let until = max(seen[""] ?? 0, seen[conversationId] ?? 0)
@@ -41,7 +41,7 @@ public struct ServerChats: Equatable, Sendable {
     /// Unread count of every conversation together.
     public func unreadTotal(seen: [String: Double]) -> Int { conversations.keys.reduce(0) { $0 + unread($1, seen: seen) } }
 
-    /// Time of the newest message from Hermes in a conversation (0 if none).
+    /// Time of the newest message from the agent in a conversation (0 if none).
     public func newest(_ conversationId: String) -> Double {
         (messages[conversationId] ?? [:]).values.filter { !$0.fromUser }.map(\.order).max() ?? 0
     }

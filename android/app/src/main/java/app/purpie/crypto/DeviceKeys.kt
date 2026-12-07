@@ -12,7 +12,7 @@ import java.security.spec.ECGenParameterSpec
 import javax.crypto.KeyAgreement
 
 /**
- * This phone's keys for one paired Hermes: KEKs are locked to the key-agreement key, every call is signed with the
+ * This phone's keys for one paired agent: KEKs are locked to the key-agreement key, every call is signed with the
  * signing key. A post-quantum pairing has two more: an ML-KEM-1024 key (KEKs are locked to both key-agreement
  * keys) and an ML-DSA-87 key (every call carries both signatures).
  */
@@ -26,7 +26,7 @@ interface DeviceKeys {
     /** Public signing key, uncompressed (sent at pairing). */
     val signPublic: ByteArray
 
-    /** ECDH secret with [peer] (Izmir's one-time key) using the key-agreement key. */
+    /** ECDH secret with [peer] (the server's one-time key) using the key-agreement key. */
     fun agree(peer: PublicKey): ByteArray
 
     /** DER ECDSA-P256-SHA256 signature of [data] with the signing key. */
@@ -50,7 +50,7 @@ interface DeviceKeys {
     /** True for the keys of a post-quantum pairing. */
     val pq: Boolean get() = kemPublic != null
 
-    /** The secret inside an ML-KEM ciphertext from Izmir (post-quantum pairings only). */
+    /** The secret inside an ML-KEM ciphertext from the server (post-quantum pairings only). */
     fun decapsulate(ciphertext: ByteArray): ByteArray = throw CryptoException("not a post-quantum pairing")
 
     /** ML-DSA-87 signature of [data] with the post-quantum signing key (post-quantum pairings only). */
@@ -151,8 +151,8 @@ class KeystoreDeviceKeys private constructor(
             }.generateKeyPair()
     }
 
-    override val agreePublic: ByteArray get() = IzmirCrypto.publicBytes(agreeKey.public)
-    override val signPublic: ByteArray get() = IzmirCrypto.publicBytes(signKey.public)
+    override val agreePublic: ByteArray get() = SsmpCrypto.publicBytes(agreeKey.public)
+    override val signPublic: ByteArray get() = SsmpCrypto.publicBytes(signKey.public)
 
     override fun agree(peer: PublicKey): ByteArray =
         KeyAgreement.getInstance("ECDH", STORE).apply { init(agreeKey.private); doPhase(peer, true) }.generateSecret()
@@ -190,8 +190,8 @@ class KeystoreDeviceKeys private constructor(
 /** Keys held in memory: for unit tests, which have no Keystore. */
 class SoftwareDeviceKeys(
     override val alias: String = "test", // unused name
-    private val agreeKey: KeyPair = IzmirCrypto.newEcKey(), // key agreement
-    private val signKey: KeyPair = IzmirCrypto.newEcKey(), // signing
+    private val agreeKey: KeyPair = SsmpCrypto.newEcKey(), // key agreement
+    private val signKey: KeyPair = SsmpCrypto.newEcKey(), // signing
     override val kemSeed: ByteArray? = null, // post-quantum: the ML-KEM-1024 key as its seed
     override val dsaSeed: ByteArray? = null, // post-quantum: the ML-DSA-87 key as its seed
 ) : DeviceKeys {
@@ -207,9 +207,9 @@ class SoftwareDeviceKeys(
         PostQuantum.decapsulate(kemSeed ?: throw CryptoException("not a post-quantum pairing"), ciphertext)
     override fun signPq(data: ByteArray): ByteArray =
         PostQuantum.dsaSign(dsaSeed ?: throw CryptoException("not a post-quantum pairing"), data)
-    override val agreePublic: ByteArray get() = IzmirCrypto.publicBytes(agreeKey.public)
-    override val signPublic: ByteArray get() = IzmirCrypto.publicBytes(signKey.public)
-    override fun agree(peer: PublicKey): ByteArray = IzmirCrypto.ecdh(agreeKey.private, peer)
+    override val agreePublic: ByteArray get() = SsmpCrypto.publicBytes(agreeKey.public)
+    override val signPublic: ByteArray get() = SsmpCrypto.publicBytes(signKey.public)
+    override fun agree(peer: PublicKey): ByteArray = SsmpCrypto.ecdh(agreeKey.private, peer)
     override fun sign(data: ByteArray): ByteArray =
         Signature.getInstance("SHA256withECDSA").apply { initSign(signKey.private); update(data) }.sign()
     override fun delete() {}

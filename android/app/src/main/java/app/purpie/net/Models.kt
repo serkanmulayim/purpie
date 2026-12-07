@@ -4,10 +4,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-// Wire types of the Izmir protocol (izmir repo: docs/chapters/api.md). Message bodies and titles arrive
-// sealed; IzmirApi opens them before these types are decoded, so here they are plain.
+// Wire types of SSMP (Sealwing repo: docs/protocol/api.md). Message bodies and titles arrive
+// sealed; SsmpApi opens them before these types are decoded, so here they are plain.
 
-/** Protocols an Izmir serves. */
+/** Protocols an agent serves. */
 @Serializable
 data class ProtocolRange(
     val min: Int = 0, // oldest protocol it still serves
@@ -18,22 +18,22 @@ data class ProtocolRange(
 /** GET /v1/health. */
 @Serializable
 data class Health(
-    val server: String = "", // "izmir"
-    val version: String = "", // Izmir's version, e.g. 0.1.0
+    val server: String = "", // "ssmp"
+    val version: String = "", // the server's version, e.g. 0.1.0
     val protocol: ProtocolRange = ProtocolRange(), // protocols it serves
     @kotlinx.serialization.SerialName("post_quantum")
-    val postQuantum: Boolean = false, // this Izmir pairs capable phones in post-quantum mode (false: its Python lacks the algorithms)
+    val postQuantum: Boolean = false, // this agent pairs capable phones in post-quantum mode (false: its Python lacks the algorithms)
 )
 
-/** A Hermes profile served by Izmir. */
+/** An agent profile served by the server. */
 @Serializable
 data class ProfileOut(
     val id: String, // id in URLs ("default" for the main profile)
     val name: String, // shown in the app
-    val voice: Boolean = false, // the app may offer voice messages (Izmir's voice switch, Hermes's speech-to-text on)
+    val voice: Boolean = false, // the app may offer voice messages (the server's voice switch, the agent's speech-to-text on)
 )
 
-/** What the phone's ntfy app subscribes to, as Izmir sends it (checked by [app.purpie.data.NtfySubscription.of]). */
+/** What the phone's ntfy app subscribes to, as the server sends it (checked by [app.purpie.data.NtfySubscription.of]). */
 @Serializable
 data class NtfyOut(
     val url: String = "", // the ntfy server as phones reach it
@@ -63,7 +63,7 @@ data class ProfileRenamed(
 @Serializable
 data class ProfilesOut(
     val profiles: List<ProfileOut>, // profiles served right now
-    val notifications: Boolean = false, // this Hermes has notifications through ntfy on (`hermes izmir ntfy on`)
+    val notifications: Boolean = false, // this agent has notifications through ntfy on (`hermes sealish ntfy on`)
 )
 
 /** One slash command. */
@@ -84,7 +84,7 @@ data class CommandsOut(
 @Serializable
 data class ConversationOut(
     val id: String, // conversation id
-    val title: String, // first characters of the first message, or the name given (opened by IzmirApi)
+    val title: String, // first characters of the first message, or the name given (opened by SsmpApi)
     val created: Double, // epoch seconds
     val updated: Double, // epoch seconds of the last activity
 )
@@ -96,7 +96,7 @@ data class MessageOut(
     @SerialName("conversation_id") val conversationId: String, // conversation
     val sender: String, // "user" or "agent"
     val type: String, // text | file | card | metrics | transcript (the user's voice message as text)
-    val body: JsonObject, // type-specific fields (opened by IzmirApi from the sealed "enc")
+    val body: JsonObject, // type-specific fields (opened by SsmpApi from the sealed "enc")
     val status: String, // sent | delivered | failed
     val created: Double, // epoch seconds
 )
@@ -121,8 +121,8 @@ data class SyncOut(
     val events: List<Event>, // new events, oldest first
     val cursor: Long, // pass back as the next cursor
     val more: Boolean = false, // true = call again immediately
-    val typing: List<String> = emptyList(), // conversations where Hermes is typing
-    val boot: String = "", // changes each time Izmir starts ("" from an older Izmir)
+    val typing: List<String> = emptyList(), // conversations where the agent is typing
+    val boot: String = "", // changes each time the server starts ("" from an older the server)
 )
 
 /** POST /v1/cards/{id}/answer request. */

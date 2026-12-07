@@ -32,7 +32,7 @@ private enum Picked: Equatable {
 struct ChatScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
-    let serverId: String // the Hermes
+    let serverId: String // the agent
     let profile: String // the profile
     let conversationId: String // the chat
     @State private var input = "" // the message being written
@@ -75,7 +75,7 @@ struct ChatScreen: View {
                             Spacer().frame(height: 10)
                         }
                         if typing {
-                            Text("\(prof?.name ?? "Hermes") is typing…").italic().font(.callout).foregroundStyle(c.secondary)
+                            Text("\(prof?.name ?? "Agent") is typing…").italic().font(.callout).foregroundStyle(c.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(4)
                         }
                         Color.clear.frame(height: 1).id("end")
@@ -295,7 +295,7 @@ struct ChatScreen: View {
             }
             .accessibilityLabel("Send voice message").accessibilityIdentifier("sendVoice")
         } else {
-            // Voice: grayed out when this profile has no voice messages (Izmir's voice switch off, or Hermes's
+            // Voice: grayed out when this profile has no voice messages (the server's voice switch off, or the agent's
             // speech-to-text not set up); a tap says why.
             Image(systemName: "mic.fill").font(.title3)
                 .foregroundStyle(recording ? .white : (voice ? onAccent : c.text.opacity(0.38)))
@@ -360,7 +360,7 @@ struct ChatScreen: View {
     /// Start recording; false when it could not start (voice off, no permission, no microphone).
     private func startRecording(voice: Bool) -> Bool {
         guard voice else {
-            model.showToast("Voice messages are off for this profile. Turn them on in Hermes (hermes izmir voice on).", seconds: 4)
+            model.showToast("Voice messages are off for this profile. Turn them on in the agent (Hermes: hermes sealish voice on).", seconds: 4)
             return false
         }
         guard VoiceRecorder.permitted else {
@@ -416,7 +416,7 @@ struct ChatScreen: View {
     }
 }
 
-/// One message. Yours: a bubble in the palette's "user" color on the right, with time and delivery status. Hermes's:
+/// One message. Yours: a bubble in the palette's "user" color on the right, with time and delivery status. The agent's:
 /// Markdown in a bubble in the palette's "agent" color on the left.
 private struct Bubble: View {
     @Environment(AppModel.self) private var model // app state (for the copy confirmation)
@@ -436,7 +436,7 @@ private struct Bubble: View {
                                                        topTrailingRadius: 20).fill(c.user))
                 HStack(spacing: 4) {
                     copyButton
-                    // 🎤 marks a message that was spoken (the text Hermes heard in the user's voice message).
+                    // 🎤 marks a message that was spoken (the text the agent heard in the user's voice message).
                     let stamp = [item.spoken ? "🎤" : "", clock(item.order), item.delivery.label].filter { !$0.isEmpty }
                         .joined(separator: "  ")
                     Text(stamp).font(.caption2).foregroundStyle(item.delivery == .failed ? .red : c.secondary)
@@ -462,7 +462,7 @@ private struct Bubble: View {
         }
     }
 
-    /// The bubble's inside: a file, Markdown (Hermes's text) or plain text.
+    /// The bubble's inside: a file, Markdown (the agent's text) or plain text.
     @ViewBuilder private func content(foreground: Color) -> some View {
         if let file = item.file {
             FileContent(file: file, playing: playing, onOpen: onOpen, item: item).foregroundStyle(foreground)
@@ -483,7 +483,7 @@ private struct Bubble: View {
     }
 }
 
-/// Hermes's text as full Markdown, in the bubble's colors (code blocks and tables in the code color).
+/// the agent's text as full Markdown, in the bubble's colors (code blocks and tables in the code color).
 struct AgentMarkdown: View {
     @Environment(\.chat) private var c // colors
     let text: String // Markdown source
@@ -513,8 +513,8 @@ struct AgentMarkdown: View {
 }
 
 /// Shows where an image in a message points instead of loading it. A message can name any address, and loading it
-/// would tell that server when the message was read and from which network address. Files from Hermes come as
-/// attachments, through Izmir.
+/// would tell that server when the message was read and from which network address. Files from the agent come as
+/// attachments, through the server.
 struct NoRemoteImages: ImageProvider, InlineImageProvider {
     /// The image's address as text, in place of the image.
     func makeImage(url: URL?) -> some View {
@@ -526,7 +526,7 @@ struct NoRemoteImages: ImageProvider, InlineImageProvider {
 }
 
 /// A file in a bubble: preview or icon, name, size, caption; tap to open it (downloaded first when needed). A voice
-/// message plays in the app instead. The user's own voice message shows "converting to text" until Hermes's text
+/// message plays in the app instead. The user's own voice message shows "converting to text" until the agent's text
 /// replaces it, or for a minute when none comes.
 private struct FileContent: View {
     let file: FileRef // the file
@@ -541,7 +541,7 @@ private struct FileContent: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    if let thumb = file.thumb.flatMap({ try? IzmirCrypto.b64d($0) }).flatMap(UIImage.init(data:)) {
+                    if let thumb = file.thumb.flatMap({ try? SsmpCrypto.b64d($0) }).flatMap(UIImage.init(data:)) {
                         Image(uiImage: thumb).resizable().scaledToFill().frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
                     } else {
                         Image(systemName: icon).font(.title)
@@ -582,7 +582,7 @@ private struct FileContent: View {
     }
 }
 
-/// A card from Hermes: an approval, a question, a setting or model picker, or a confirmation; one button per option
+/// A card from the agent: an approval, a question, a setting or model picker, or a confirmation; one button per option
 /// (models grouped by provider, a group opens on tap).
 private struct CardBubble: View {
     @Environment(\.chat) private var c // colors
@@ -621,7 +621,7 @@ private struct CardBubble: View {
         case "choice": return "Setting"
         case "model": return "Model"
         case "confirm": return "Confirm"
-        default: return "Hermes asks"
+        default: return "The agent asks"
         }
     }
 
@@ -750,13 +750,13 @@ private struct EmojiPanel: View {
     }
 }
 
-/// Thin status lines above the message box (not messages, never stored): whether Hermes answers, is restarting or is
+/// Thin status lines above the message box (not messages, never stored): whether the agent answers, is restarting or is
 /// back online, and whether this chat's last message failed to send or was cut off by a restart.
 private struct ChatStatusLines: View {
     @Environment(\.chat) private var c // colors
     let profile: ProfileUi? // the chat's profile
     let items: [ChatItem] // the chat
-    let unanswered: Bool // Hermes went down after this chat's last message
+    let unanswered: Bool // the agent went down after this chat's last message
 
     var body: some View {
         // Re-evaluated every second so "Back online" goes after its moment.

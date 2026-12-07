@@ -4,7 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,9 +21,9 @@ data class CachedProfile(
 )
 
 /**
- * Chats kept on the phone exactly as Izmir sends them: titles and message bodies stay encrypted (envelopes),
+ * Chats kept on the phone exactly as the server sends them: titles and message bodies stay encrypted (envelopes),
  * opened only for display. Ids, times, senders and statuses are plain. Keeps the newest [limit] messages per
- * conversation; older ones are fetched from Izmir again when needed. App-private storage only.
+ * conversation; older ones are fetched from the server again when needed. App-private storage only.
  */
 class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", null, 3) {
     /** Create the tables. */
@@ -46,7 +46,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
         if (oldVersion < 3) createSeen(db)
     }
 
-    /** Read markers: per conversation, Hermes's messages up to `until` (epoch seconds) are read; the row with
+    /** Read markers: per conversation, the agent's messages up to `until` (epoch seconds) are read; the row with
      *  conversation "" is the profile's baseline (everything before its first load on this phone). */
     private fun createSeen(db: SQLiteDatabase) =
         db.execSQL("CREATE TABLE IF NOT EXISTS seen (server TEXT NOT NULL, profile TEXT NOT NULL, " +
@@ -69,7 +69,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
         db.execSQL("CREATE TABLE IF NOT EXISTS profile (server TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, " +
             "position INTEGER NOT NULL, PRIMARY KEY (server, id))")
 
-    /** A server's profiles as last seen: (id, name), in Izmir's order. */
+    /** A server's profiles as last seen: (id, name), in the server's order. */
     fun profileList(server: String): List<Pair<String, String>> = readableDatabase.rawQuery(
         "SELECT id, name FROM profile WHERE server = ? ORDER BY position", arrayOf(server))
         .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
@@ -206,7 +206,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "chat-cache.db", n
     }
 
     /** JSON text → object. */
-    private fun parse(text: String): JsonObject = IzmirApi.json.parseToJsonElement(text).jsonObject
+    private fun parse(text: String): JsonObject = SsmpApi.json.parseToJsonElement(text).jsonObject
 
     /** A string field, or "". */
     private fun JsonObject.str(key: String): String = this[key]?.jsonPrimitive?.contentOrNull ?: ""

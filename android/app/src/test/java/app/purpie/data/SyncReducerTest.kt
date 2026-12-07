@@ -1,15 +1,15 @@
 package app.purpie.data
 
 import app.purpie.net.Event
-import app.purpie.net.IzmirApi
+import app.purpie.net.SsmpApi
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Applying Izmir sync events to what the app shows. */
+/** Applying the server sync events to what the app shows. */
 class SyncReducerTest {
     /** Parse a JSON object literal. */
-    private fun obj(text: String) = IzmirApi.json.parseToJsonElement(text) as JsonObject
+    private fun obj(text: String) = SsmpApi.json.parseToJsonElement(text) as JsonObject
 
     /** A message event. */
     private fun message(seq: Long, id: String, sender: String, status: String, text: String, created: Double) =

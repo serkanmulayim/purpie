@@ -56,7 +56,7 @@ android {
         unitTests.isReturnDefaultValues = true
         execution = "ANDROIDX_TEST_ORCHESTRATOR" // each end-to-end test in its own process, data cleared before it
     }
-    // Izmir's test vectors, one copy for both apps (shared/test-vectors).
+    // Sealish's test vectors, one copy for both apps (shared/test-vectors).
     sourceSets["test"].resources.directories.add(rootProject.file("../shared/test-vectors").path)
 }
 
@@ -82,7 +82,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
-    // End-to-end tests on an emulator against Izmir's echo gateway (scripts/e2e.sh).
+    // End-to-end tests on an emulator against Sealish's echo gateway (scripts/e2e.sh).
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)

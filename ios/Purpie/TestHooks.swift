@@ -7,7 +7,7 @@ enum TestHooks {
     #if DEBUG
     private static let env = ProcessInfo.processInfo.environment // the launch environment
 
-    /// Start from nothing: no paired Hermes, settings, cached chats, files or keys (PURPIE_UITEST_RESET=1).
+    /// Start from nothing: no paired agent, settings, cached chats, files or keys (PURPIE_UITEST_RESET=1).
     static func resetIfAsked() {
         guard env["PURPIE_UITEST_RESET"] == "1" else { return }
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }

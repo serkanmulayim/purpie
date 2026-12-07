@@ -84,7 +84,7 @@ enum Platform {
     }
 }
 
-/// Pair a Hermes: scan the QR from `hermes izmir pair` (or paste its text); the address is usually inside.
+/// Pair an agent: scan the QR from `hermes sealish pair` (or paste its text); the address is usually inside.
 struct AddServerScreen: View {
     @Environment(AppModel.self) private var model // app state
     @Environment(\.chat) private var c // colors
@@ -93,37 +93,37 @@ struct AddServerScreen: View {
     @State private var host = "" // optional address override
     @State private var port = String(Address.defaultPort) // port of the override
     @State private var name = "" // name in this app
-    @State private var passphrase = "" // only when the Hermes has a pairing passphrase
+    @State private var passphrase = "" // only when the agent has a pairing passphrase
     @State private var scanning = false // the QR scanner is open
 
     var body: some View {
         let repairing = model.servers.first { $0.id == repairId }
-        let parsed = Result { try IzmirCrypto.parsePairing(pairing) }
-        Page(title: repairing.map { "Pair \($0.name) again" } ?? "Add a Hermes",
+        let parsed = Result { try SsmpCrypto.parsePairing(pairing) }
+        Page(title: repairing.map { "Pair \($0.name) again" } ?? "Add an agent",
              onBack: model.servers.isEmpty ? nil : { model.back() }) {
-            SectionTitle(text: "1 · On the Hermes machine")
-            Note(text: "Install Izmir, enable it for each profile you want, then show a pairing QR. One QR pairs this device " +
-                 "with every Izmir profile of that Hermes.")
-            Text("hermes plugins install serkanmulayim/izmir\nhermes izmir setup\nhermes gateway restart\nhermes izmir pair")
+            SectionTitle(text: "1 · On the agent's machine")
+            Note(text: "Set up the agent, then show a pairing QR. One QR pairs this device with every profile of that agent.")
+            Text("Hermes (Sealish plugin):\nhermes plugins install serkanmulayim/sealish\nhermes sealish setup\n" +
+                 "hermes gateway restart\nhermes sealish pair\n\nSealwing:\nsealwing setup\nsealwing run\nsealwing pair")
                 .font(.footnote.monospaced()).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 4)
             SectionTitle(text: "2 · Name in this app (optional)")
             Field(label: "e.g. Home (default: the address)", text: $name)
-            SectionTitle(text: "3 · Passphrase (only if your Hermes has one)")
+            SectionTitle(text: "3 · Passphrase (only if your agent has one)")
             Field(label: "Pairing passphrase", text: $passphrase, secure: true)
             // The Mac app has no scanning: the pairing text is copied from the terminal and pasted (section 4 there).
             if !Platform.isMac {
                 SectionTitle(text: "4 · Scan the QR code")
-                Note(text: "Point the camera at the QR from `hermes izmir pair`. The address, code and keys are inside: this " +
+                Note(text: "Point the camera at the QR from `hermes sealish pair`. The address, code and keys are inside: this " +
                      "device pairs as soon as the scan succeeds.")
                 Button("Scan QR code") { scanning = true }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
                     .accessibilityIdentifier("scanQR")
                     .padding(.horizontal, 16).padding(.vertical, 8)
             }
             SectionTitle(text: Platform.isMac ? "4 · Paste the pairing text" : "5 · Or enter it by hand")
-            Note(text: "Paste the text printed under the QR (izmir1.…). Leave the address empty: it is inside the code (for " +
-                 "example your Hermes's Tailscale name). Fill it in only when the code has none, or when this device reaches " +
-                 "Hermes at another address, such as 127.0.0.1 through an SSH tunnel.")
-            Field(label: "Pairing text (izmir1.…)", text: Binding(get: { pairing },
+            Note(text: "Paste the text printed under the QR (ssmp1.…). Leave the address empty: it is inside the code (for " +
+                 "example your agent's Tailscale name). Fill it in only when the code has none, or when this device reaches " +
+                 "the agent at another address, such as 127.0.0.1 through an SSH tunnel.")
+            Field(label: "Pairing text (ssmp1.…)", text: Binding(get: { pairing },
                                                                   set: { pairing = $0.trimmingCharacters(in: .whitespacesAndNewlines) }), lines: 4)
             if !pairing.isEmpty {
                 switch parsed {
@@ -131,7 +131,7 @@ struct AddServerScreen: View {
                     Note(text: (p.address.isEmpty ? "✓ Code \(p.code). It has no address: enter it below."
                                 : "✓ Code \(p.code) for \(p.address)") + (p.salt != nil ? " Needs the passphrase (section 3)." : "")
                          + (p.proxy ? HttpsCheck.pairingNote : "")
-                         // Izmir pairs in post-quantum mode with devices that support it: say which way this one will pair.
+                         // the server pairs in post-quantum mode with devices that support it: say which way this one will pair.
                          + (p.pqFingerprint == nil ? "" : PqNotice.pairingNote(deviceSupports: AppModel.pqSupported)))
                 case let .failure(e):
                     Note(text: "✗ \((e as? LocalizedError)?.errorDescription ?? "\(e)")")
@@ -142,7 +142,7 @@ struct AddServerScreen: View {
                 Button("Test connection") {
                     let p = try? parsed.get()
                     let proxy = p?.proxy ?? false
-                    // The code's own address may name no port: a proxy answers on 443, not on Izmir's port.
+                    // The code's own address may name no port: a proxy answers on 443, not on the server's port.
                     model.testConnection(host.isEmpty ? (p?.address ?? "") : host, host.isEmpty ? Address.defaultPort(proxy: proxy) : port,
                                          pin: p?.tlsPin, salt: p?.salt, passphrase: passphrase, proxy: proxy)
                 }
@@ -154,7 +154,7 @@ struct AddServerScreen: View {
             .padding(.horizontal, 16).padding(.vertical, 6)
             TestResult()
             Note(text: "A code works once and for 5 minutes. Messages, chat names and files are encrypted between " +
-                 "this device and Izmir.")
+                 "this device and the agent.")
         }
         .onAppear { if name.isEmpty { name = repairing?.name ?? "" } }
         .fullScreenCover(isPresented: $scanning) {
@@ -168,14 +168,14 @@ struct AddServerScreen: View {
     /// A QR was read: pair at once when everything is inside, otherwise say what is missing.
     private func scanned(_ text: String) {
         pairing = text
-        guard let p = try? IzmirCrypto.parsePairing(text) else {
-            model.showError("This QR is not a Izmir pairing code.")
+        guard let p = try? SsmpCrypto.parsePairing(text) else {
+            model.showError("This QR is not an SSMP pairing code.")
             return
         }
         if p.address.isEmpty {
             model.showError("This code has no address: enter it in section 5.")
         } else if p.salt != nil, passphrase.trimmingCharacters(in: .whitespaces).isEmpty {
-            model.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
+            model.showError("This agent has a pairing passphrase: enter it in section 3, then tap Pair.")
         } else {
             model.pair(text, host: "", port: port, name: name, repairId: repairId, passphrase: passphrase)
         }
@@ -185,7 +185,7 @@ struct AddServerScreen: View {
 /// Where Purpie releases are published.
 private let releasesURL = URL(string: "https://github.com/serkanmulayim/purpie/releases")!
 
-/// App settings: paired Hermes deployments, colors, chats on this device, notifications and About. New user-facing
+/// App settings: paired agent deployments, colors, chats on this device, notifications and About. New user-facing
 /// options belong here.
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var model // app state
@@ -195,9 +195,9 @@ struct SettingsScreen: View {
     var body: some View {
         let back: Screen = { if case let .settings(b) = model.screen { return b }; return .home }()
         Page(title: "Settings", onBack: { model.go(back) }) {
-            SectionTitle(text: "Hermes")
+            SectionTitle(text: "Agents")
             PqNotices()
-            if model.servers.isEmpty { Note(text: "No paired Hermes.") }
+            if model.servers.isEmpty { Note(text: "No paired agent.") }
             ForEach(model.servers) { s in
                 Button { model.go(.serverSettings(serverId: s.id, back: model.screen)) } label: {
                     HStack(spacing: 12) {
@@ -215,7 +215,7 @@ struct SettingsScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button("Add a Hermes") { model.go(.addServer()) }.padding(.horizontal, 16).padding(.vertical, 6)
+            Button("Add an agent") { model.go(.addServer()) }.padding(.horizontal, 16).padding(.vertical, 6)
             Separator().padding(.top, 8)
 
             SectionTitle(text: "Chat colors")
@@ -224,7 +224,7 @@ struct SettingsScreen: View {
 
             SectionTitle(text: "Chats on this device")
             Note(text: "Purpie keeps the newest messages of each chat on this device, still encrypted as received, so chats open " +
-                 "at once and can be read offline. Older messages load from Hermes while you scroll up.")
+                 "at once and can be read offline. Older messages load from the agent while you scroll up.")
             Note(text: "Messages kept per chat:")
             HStack(spacing: 8) {
                 ForEach(Prefs.cacheLimits, id: \.self) { n in Chip(label: String(n), selected: model.cacheLimit == n) { model.setCacheLimit(n) } }
@@ -239,7 +239,7 @@ struct SettingsScreen: View {
                  "\(sizeText(kept))), and are downloaded again when needed. To keep a copy elsewhere, long-press a file: Share or save…")
             Button("Clear cached chats and files") { model.clearCache() }.buttonStyle(OutlineButtonStyle()).disabled(model.busy)
                 .padding(.horizontal, 16).padding(.vertical, 8)
-            Note(text: "Deletes the chats and files stored on this device; they are fetched again from Hermes.")
+            Note(text: "Deletes the chats and files stored on this device; they are fetched again from the agent.")
             TestResult()
             Separator().padding(.top, 8)
 
@@ -279,15 +279,15 @@ struct SettingsScreen: View {
                       note: "While Purpie is closed, iOS lets it check for news now and then (iOS decides when, usually " +
                         "every 15 minutes or more). Replies and approvals then arrive as notifications.",
                       on: model.notify.background) { var n = model.notify; n.background = $0; model.setNotify(n) }
-            NotifyRow(title: "New replies", note: "Notify when Hermes replies", on: model.notify.replies) {
+            NotifyRow(title: "New replies", note: "Notify when the agent replies", on: model.notify.replies) {
                 var n = model.notify; n.replies = $0; model.setNotify(n)
             }
-            NotifyRow(title: "Approvals and questions", note: "Notify when Hermes waits for your answer", on: model.notify.approvals) {
+            NotifyRow(title: "Approvals and questions", note: "Notify when the agent waits for your answer", on: model.notify.approvals) {
                 var n = model.notify; n.approvals = $0; model.setNotify(n)
             }
             NotifyRow(title: "Notify through ntfy (experimental)",
                       note: "Shows \"You have messages in Purpie\" while Purpie is closed, at once. Needs the ntfy app and " +
-                        "Tailscale on this device, and ntfy turned on in Hermes (hermes izmir ntfy on).",
+                        "Tailscale on this device, and ntfy turned on in the agent (Hermes: hermes sealish ntfy on).",
                       on: model.notify.ntfy) { var n = model.notify; n.ntfy = $0; model.setNotify(n) }
                 .accessibilityIdentifier("notify-ntfy")
             if model.notify.ntfy { NtfyDetails() }
@@ -298,9 +298,10 @@ struct SettingsScreen: View {
                  "(build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
                 .padding(.horizontal, 16).padding(.vertical, 4)
             Link("All releases", destination: releasesURL).padding(.horizontal, 16).padding(.vertical, 4)
-            Note(text: "Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-            Note(text: "Messages, chat names and files are encrypted between this device and Izmir, inside HTTPS with " +
-                 "Izmir's own certificate (or a proxy's public one, when Hermes is set up that way). " +
+            Note(text: "Talks directly to your agent (Sealwing, or Hermes with the Sealish plugin) over SSMP, the Sealwing secure " +
+                 "messaging protocol; there is no Purpie server.")
+            Note(text: "Messages, chat names and files are encrypted between this device and the agent, inside HTTPS with " +
+                 "the agent's own certificate (or a proxy's public one, when the agent is set up that way). " +
                  SealingKey.settingsLine)
             Note(text: "Without background checks, Purpie syncs only while it is open.")
         }
@@ -334,12 +335,12 @@ struct ServerSettingsScreen: View {
                 Note(text: server.online ? "Online." : (server.problem ?? "Connecting…"))
                 Note(text: server.httpsLine)
                 Note(text: server.postQuantumLine(supported: AppModel.pqSupported))
-                Note(text: "Profiles: " + (server.profiles.isEmpty ? "none running Izmir" : server.profiles.map { "\($0.name) (\($0.id))" }
-                    .joined(separator: ", ")) + ". A profile appears here once Izmir is enabled for it and the gateway restarted.")
-                Note(text: "To lock this device out from the Hermes side: `hermes izmir devices`, then `hermes izmir revoke <id>`.")
+                Note(text: "Profiles: " + (server.profiles.isEmpty ? "none served" : server.profiles.map { "\($0.name) (\($0.id))" }
+                    .joined(separator: ", ")) + ". A profile appears here once the agent serves it.")
+                Note(text: "To lock this device out from the agent's side (Hermes): `hermes sealish devices`, then `hermes sealish revoke <id>`.")
                 HStack(spacing: 12) {
                     Button("Pair again") { model.go(.addServer(repairId: serverId)) }.buttonStyle(OutlineButtonStyle())
-                    Button("Forget this Hermes") { confirmForget = true }.buttonStyle(OutlineButtonStyle(danger: true))
+                    Button("Forget this agent") { confirmForget = true }.buttonStyle(OutlineButtonStyle(danger: true))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
             }
@@ -348,13 +349,13 @@ struct ServerSettingsScreen: View {
                 Button("Forget", role: .destructive) { model.forgetServer(serverId) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Removes it and all its profiles from this device, with unsent messages, and revokes this device on Hermes when it can be reached. Chats stay on the Hermes machine.")
+                Text("Removes it and all its profiles from this device, with unsent messages, and revokes this device on the agent when it can be reached. Chats stay on the agent's machine.")
             }
         }
     }
 }
 
-/// Per Hermes: this device's ntfy server and topic with copy buttons, how to subscribe, and a test. iOS has no link
+/// Per the agent: this device's ntfy server and topic with copy buttons, how to subscribe, and a test. iOS has no link
 /// that makes the ntfy app subscribe, so the values are copied into it by hand.
 struct NtfyDetails: View {
     @Environment(AppModel.self) private var model // app state
@@ -363,7 +364,7 @@ struct NtfyDetails: View {
         VStack(alignment: .leading, spacing: 0) {
             if let rows = model.ntfy {
                 if rows.isEmpty {
-                    Note(text: "No reachable Hermes sends ntfy notifications. On the Hermes machine: hermes izmir ntfy on, " +
+                    Note(text: "No reachable agent sends ntfy notifications. With Hermes, on the agent's machine: hermes sealish ntfy on, " +
                          "then hermes gateway restart.")
                 }
                 ForEach(rows) { row in
@@ -376,10 +377,10 @@ struct NtfyDetails: View {
                     if let test = row.test { PlainNote(text: "\(row.server): \(test)") }
                 }
                 if !rows.isEmpty {
-                    Note(text: "The topic belongs to this device only. Turning this off makes Hermes forget it.")
+                    Note(text: "The topic belongs to this device only. Turning this off makes the agent forget it.")
                 }
             } else {
-                Note(text: "Asking Hermes for this device's ntfy topic…")
+                Note(text: "Asking the agent for this device's ntfy topic…")
             }
         }
         .task(id: model.servers.map { s in "\(s.id):\(s.ntfy)" }) { await model.loadNtfy() }
@@ -407,7 +408,7 @@ struct CopyRow: View {
     }
 }
 
-/// A note shown exactly as given: no Markdown and no links, for values that come from a Hermes.
+/// A note shown exactly as given: no Markdown and no links, for values that come from an agent.
 struct PlainNote: View {
     @Environment(\.chat) private var c // colors
     let text: String // the note
@@ -437,7 +438,7 @@ struct NotifyRow: View {
     }
 }
 
-/// One color design: a mini preview (background, your bubble, Hermes's bubble) and its name.
+/// One color design: a mini preview (background, your bubble, the agent's bubble) and its name.
 struct PaletteRow: View {
     @Environment(\.chat) private var c // colors of the current palette
     let palette: ChatPalette // the design shown
