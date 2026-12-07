@@ -68,7 +68,7 @@ struct HttpsCheckTests {
         #expect(HttpsCheck.line(proxy: false) == HttpsCheck.pinned)
         #expect(HttpsCheck.line(proxy: true) == HttpsCheck.proxy)
         #expect(HttpsCheck.pinned.contains("only Izmir's own certificate"))
-        #expect(HttpsCheck.proxy.contains("public certificate authorities") && HttpsCheck.proxy.contains("end-to-end encrypted"))
+        #expect(HttpsCheck.proxy.contains("public certificate authorities") && HttpsCheck.proxy.contains("encrypted between this device and Izmir"))
         #expect(HttpsCheck.pairingNote.contains("HTTPS proxy"))
     }
 }

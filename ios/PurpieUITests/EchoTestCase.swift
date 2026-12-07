@@ -103,8 +103,9 @@ class EchoTestCase: XCTestCase {
     }
 
     /// The chat-list row whose title contains [fragment] (other tests' chats are on the same gateway).
+    /// Letter case is ignored: the Mac capitalizes the first typed letter.
     func chatRow(_ fragment: String) -> XCUIElement {
-        app.buttons.matching(identifier: "chatRow").matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        app.buttons.matching(identifier: "chatRow").matching(NSPredicate(format: "label CONTAINS[c] %@", fragment)).firstMatch
     }
 
     /// A text no other test uses, e.g. "kept 3F2A".

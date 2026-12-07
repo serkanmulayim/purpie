@@ -140,7 +140,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             pairing = text
             val scanned = runCatching { IzmirCrypto.parsePairing(text) }.getOrNull()
             when {
-                scanned == null -> vm.showError("This QR is not an Izmir pairing code.")
+                scanned == null -> vm.showError("This QR is not a Izmir pairing code.")
                 scanned.address.isBlank() -> vm.showError("This code has no address: enter it in section 5.")
                 scanned.salt != null && passphrase.isBlank() ->
                     vm.showError("This Hermes has a pairing passphrase: enter it in section 3, then tap Pair.")
@@ -189,7 +189,7 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
                 enabled = !state.busy && parsed.isSuccess) { Text("Pair") }
         }
         TestResult(state)
-        Note("A code works once and for 5 minutes. Messages, chat names and files are end-to-end encrypted between " +
+        Note("A code works once and for 5 minutes. Messages, chat names and files are encrypted between " +
             "this phone and Izmir.")
     }
 }
@@ -306,8 +306,8 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                 android.net.Uri.parse(RELEASES_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("All releases") }
         Note("Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-        Note("Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate " +
-            "(or a proxy's public one, when Hermes is set up that way). " +
+        Note("Messages, chat names and files are encrypted between this phone and Izmir, inside HTTPS with " +
+            "Izmir's own certificate (or a proxy's public one, when Hermes is set up that way). " +
             "This phone's keys sign every request and receive the encryption keys; a Hermes's settings say where they are kept.")
         Note("Without background notifications, Purpie syncs only while it is open (no background battery use).")
     }

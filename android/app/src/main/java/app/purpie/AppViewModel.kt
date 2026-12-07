@@ -196,7 +196,7 @@ const val HTTPS_PINNED = "HTTPS: this phone accepts only Izmir's own certificate
 
 /** Settings line for a Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way. */
 const val HTTPS_PROXY = "HTTPS through a proxy: this phone checks the proxy's certificate against public certificate " +
-    "authorities and the host name. The proxy cannot read or change messages: they stay end-to-end encrypted and signed."
+    "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this phone and Izmir, and signed."
 
 /** Notices older than this (seconds) are not shown: they would arrive after the fact. */
 const val NOTICE_FRESH_S = 600.0

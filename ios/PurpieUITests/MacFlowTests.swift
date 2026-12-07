@@ -35,12 +35,11 @@ final class MacFlowTests: EchoTestCase {
         UIPasteboard.general.string = kept ?? ""
         XCTAssertEqual(app.textFields["Host name or IP"].value as? String ?? "", "", "the address field was filled in")
         wait(app.buttons["pair"]).click()
-        waitForHome()
+        wait(app.buttons["newChat"], 30, "pairing reaches the window with the chat list")
     }
 
-    /// From Home: open the profile and start a new chat.
+    /// Start a new chat from the sidebar (the echo gateway has one profile, so there is no profile row to click).
     private func newChat() -> XCUIElement {
-        app.buttons["profile-default"].click()
         wait(app.buttons["newChat"]).click()
         return wait(box("message"), 5)
     }
@@ -70,6 +69,34 @@ final class MacFlowTests: EchoTestCase {
         waitForCount(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Sent with Return'")), atLeast: 2)
         XCTAssertEqual(message.value as? String ?? "", "", "the message box was not emptied")
         snap("sent")
+    }
+
+    /// The window shows the chat list and the open chat side by side: a sent message makes a row on the left while
+    /// the chat stays open, a click on the row opens that chat again, search hides rows that do not match, and
+    /// Settings comes back to the same chat.
+    func testChatListStaysNextToTheChat() {
+        launchFresh()
+        pairByPasting()
+        XCTAssertTrue(app.staticTexts["noChatOpen"].exists, "no hint while no chat is open")
+        XCTAssertFalse(app.buttons["back"].exists, "a back button in the Mac window")
+        let title = unique("side")
+        let message = newChat()
+        message.click()
+        message.typeText(title + "\n")
+        waitForText("Delivered")
+        let row = wait(chatRow(title), 20, "the new chat is not in the list on the left")
+        XCTAssertTrue(message.exists, "the chat closed")
+        snap("window")
+        wait(app.buttons["newChat"]).click() // another, empty chat: the first is no longer shown on the right
+        row.click()
+        waitForText("Delivered")
+        let search = app.textFields["searchChats"]
+        search.click()
+        search.typeText("nothing has this name")
+        XCTAssertFalse(chatRow(title).waitForExistence(timeout: 2), "search did not hide the chat")
+        app.buttons["settings"].click()
+        wait(app.buttons["back"]).click()
+        XCTAssertTrue(wait(box("message"), 5).exists, "Settings did not come back to the chat")
     }
 
     /// Shift+Return starts a new line and sends nothing; Return then sends both lines as one message.

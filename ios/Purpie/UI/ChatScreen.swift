@@ -56,7 +56,8 @@ struct ChatScreen: View {
         let typing = model.typing[key]?.contains(conversationId) == true
         let olderDone = model.olderDone.contains("\(serverId)/\(profile)/\(conversationId)")
         VStack(spacing: 0) {
-            TopBar(onBack: { model.go(.conversations(serverId: serverId, profile: profile)) }) {
+            // The Mac window shows the chat list next to the chat: nothing to go back to.
+            TopBar(onBack: Platform.isMac ? nil : { model.go(.conversations(serverId: serverId, profile: profile)) }) {
                 BarTitle(title: model.chats[key]?.conversations[conversationId]?.title ?? "New chat", subtitle: prof?.name,
                          online: prof?.online == true)
             }

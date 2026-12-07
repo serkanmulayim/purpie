@@ -68,28 +68,42 @@ struct HomeScreen: View {
                 }
             }
         }
-        .alert("Rename profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name, e.g. Work", text: $newName)
-            Button("Save") {
-                if let p = renaming { model.renameProfile(s.id, p.id, String(newName.prefix(40))) }
-                renaming = nil
+        .modifier(ProfileDialogs(serverId: s.id, renaming: $renaming, removing: $removing, newName: $newName))
+    }
+}
+
+/// The rename and remove dialogs of a profile (Home's list and the Mac sidebar's profile row use them).
+struct ProfileDialogs: ViewModifier {
+    @Environment(AppModel.self) private var model // app state
+    let serverId: String // the Hermes
+    @Binding var renaming: ProfileUi? // profile whose rename dialog is open
+    @Binding var removing: ProfileUi? // profile whose remove dialog is open
+    @Binding var newName: String // typed name
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name, e.g. Work", text: $newName)
+                Button("Save") {
+                    if let p = renaming { model.renameProfile(serverId, p.id, String(newName.prefix(40))) }
+                    renaming = nil
+                }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            } message: {
+                Text("Saved on the Hermes machine: every paired device shows the new name within a minute.")
             }
-            Button("Cancel", role: .cancel) { renaming = nil }
-        } message: {
-            Text("Saved on the Hermes machine: every paired device shows the new name within a minute.")
-        }
-        .alert("Remove \(removing?.name ?? "") from the app?",
-               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) {
-                if let p = removing { model.removeProfile(s.id, p.id) }
-                removing = nil
+            .alert("Remove \(removing?.name ?? "") from the app?",
+                   isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+                Button("Remove", role: .destructive) {
+                    if let p = removing { model.removeProfile(serverId, p.id) }
+                    removing = nil
+                }
+                Button("Cancel", role: .cancel) { removing = nil }
+            } message: {
+                let setup = removing?.id == "default" ? "hermes izmir setup" : "hermes -p \(removing?.id ?? "") izmir setup"
+                Text("Hermes stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
+                     "Hermes machine. To bring it back, run there:\n\n\(setup)\nhermes gateway restart")
             }
-            Button("Cancel", role: .cancel) { removing = nil }
-        } message: {
-            let setup = removing?.id == "default" ? "hermes izmir setup" : "hermes -p \(removing?.id ?? "") izmir setup"
-            Text("Hermes stops serving this profile to every paired device, now and after restarts. Its chats stay on the " +
-                 "Hermes machine. To bring it back, run there:\n\n\(setup)\nhermes gateway restart")
-        }
     }
 }
 
@@ -206,6 +220,9 @@ struct ConversationsScreen: View {
     @Environment(\.chat) private var c // colors
     let serverId: String // the Hermes
     let profile: String // the profile
+    var sidebar = false // the Mac window's left column: no top bar, a search box, the open chat marked
+    var selected: String? = nil // the chat open next to the sidebar
+    @State private var search = "" // sidebar: only chats whose title contains this
     @State private var renaming: ConversationUi? // chat whose rename dialog is open
     @State private var newName = "" // typed name
     @State private var deleting: ConversationUi? // chat whose delete dialog is open
@@ -213,22 +230,39 @@ struct ConversationsScreen: View {
     var body: some View {
         let server = model.servers.first { $0.id == serverId }
         let prof = server?.profile(profile)
-        let list = model.chats[chatKey(serverId, profile)]?.conversationList() ?? []
+        let all = model.chats[chatKey(serverId, profile)]?.conversationList() ?? []
+        let wanted = search.trimmingCharacters(in: .whitespaces)
+        let list = wanted.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(wanted) }
         VStack(spacing: 0) {
-            TopBar(onBack: { model.go(.home) }) {
-                BarTitle(title: prof?.name ?? profile, subtitle: server?.name, online: prof?.online == true)
+            if sidebar {
+                HStack(spacing: 8) {
+                    TextField("Search chats", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier("searchChats")
+                    Button { model.newConversation(serverId, profile) } label: {
+                        Image(systemName: "square.and.pencil").font(.title3).frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("New chat").accessibilityIdentifier("newChat")
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            } else {
+                TopBar(onBack: { model.go(.home) }) {
+                    BarTitle(title: prof?.name ?? profile, subtitle: server?.name, online: prof?.online == true)
+                }
+                if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
             }
-            if model.busy { ProgressView().progressViewStyle(.linear).tint(c.accent) }
             if prof?.online == false, let problem = prof?.problem {
                 Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 8)
             }
-            if list.isEmpty {
-                Text("No conversations yet. Tap + to start one.").foregroundStyle(c.text).padding(24)
+            if all.isEmpty {
+                Text(sidebar ? "No conversations yet. Start one with the pencil button." : "No conversations yet. Tap + to start one.")
+                    .foregroundStyle(c.text).padding(sidebar ? 16 : 24).frame(maxWidth: .infinity, alignment: .leading)
+            } else if list.isEmpty {
+                Text("No chat with “\(wanted)” in its name.").font(.footnote).foregroundStyle(c.secondary).padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text("Long-press a chat to rename or delete it.").font(.caption2).foregroundStyle(c.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16).padding(.top, 8)
+                Text(Platform.isMac ? "Right-click a chat to rename or delete it." : "Long-press a chat to rename or delete it.")
+                    .font(.caption2).foregroundStyle(c.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 16).padding(.top, sidebar ? 0 : 8)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -237,11 +271,13 @@ struct ConversationsScreen: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
+            if !sidebar { // the sidebar has its new-chat button next to the search box
             Button { model.newConversation(serverId, profile) } label: {
                 Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(c.onAccentContainer)
                     .frame(width: 56, height: 56).background(RoundedRectangle(cornerRadius: 16).fill(c.accentContainer).shadow(radius: 3))
             }
             .accessibilityLabel("New chat").accessibilityIdentifier("newChat").padding(20)
+            }
         }
         .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name, e.g. Home", text: $newName)
@@ -275,6 +311,7 @@ struct ConversationsScreen: View {
                     UnreadBadge(count: unread)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
+                .background(conv.id == selected ? c.accent.opacity(0.16) : Color.clear) // the chat open on the right
             }
             .buttonStyle(.plain).accessibilityIdentifier("chatRow")
             .contextMenu {

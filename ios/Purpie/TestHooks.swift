@@ -26,7 +26,7 @@ enum TestHooks {
     static var attachment: URL? {
         guard let name = env["PURPIE_UITEST_ATTACH"] else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        try? Data("Purpie test file: end-to-end encrypted both ways.\n".utf8).write(to: url)
+        try? Data("Purpie test file: encrypted both ways.\n".utf8).write(to: url)
         return url
     }
 

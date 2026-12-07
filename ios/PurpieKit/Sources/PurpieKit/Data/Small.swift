@@ -183,7 +183,7 @@ public enum HttpsCheck {
     public static let pinned = "HTTPS: this device accepts only Izmir's own certificate, the one named in the pairing code."
     /// A Hermes reached through an HTTPS proxy: the proxy's certificate is checked the public way.
     public static let proxy = "HTTPS through a proxy: this device checks the proxy's certificate against public certificate " +
-        "authorities and the host name. The proxy cannot read or change messages: they stay end-to-end encrypted and signed."
+        "authorities and the host name. The proxy cannot read or change messages: they stay encrypted between this device and Izmir, and signed."
 
     /// The line for one Hermes; [proxy]: it was paired through an HTTPS proxy.
     public static func line(proxy: Bool) -> String { proxy ? Self.proxy : pinned }

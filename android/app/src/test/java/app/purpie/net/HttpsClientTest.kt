@@ -112,6 +112,6 @@ class HttpsClientTest {
         assertEquals(HTTPS_PINNED, direct.httpsLine())
         assertEquals(HTTPS_PROXY, direct.copy(tlsProxy = true).httpsLine())
         assertTrue(HTTPS_PINNED.contains("only Izmir's own certificate"))
-        assertTrue(HTTPS_PROXY.contains("public certificate authorities") && HTTPS_PROXY.contains("end-to-end encrypted"))
+        assertTrue(HTTPS_PROXY.contains("public certificate authorities") && HTTPS_PROXY.contains("encrypted between this phone and Izmir"))
     }
 }

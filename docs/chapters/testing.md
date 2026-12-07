@@ -136,7 +136,7 @@ With a free Apple account, the app on the device stops opening after 7 days: pre
 The Mac app is the same code built with Mac Catalyst: `macos/scripts/build.sh` builds `macos/build/Purpie.app`
 (`--install` copies it to `/Applications`). Pairing there is by pasted text. Its tests: `MAC=1 ios/scripts/e2e.sh`
 (`PurpieUITests/MacFlowTests.swift`, against the echo gateway like the tests below). They use this Mac's keyboard and
-pointer while they run, about a minute. The tested build has the id `app.purpie.test` and its own settings, files and
+pointer while they run, about a minute, and macOS asks for your password or Touch ID before a run (Automation Mode). The tested build has the id `app.purpie.test` and its own settings, files and
 keys, so an installed Purpie keeps its pairing and chats.
 
 | Mac test | Checks |
@@ -144,6 +144,7 @@ keys, so an installed Purpie keeps its pairing and chats.
 | Pairing is by pasted text only | no QR scanning section; the pasted code alone pairs, with the address fields empty |
 | Return sends | Return sends and empties the box; the message bar has no camera button |
 | Shift+Return starts a new line | nothing is sent; Return then sends both lines as one message |
+| Chat list stays next to the chat | a sent message makes a row on the left while the chat stays open; a click on a row opens it; search hides rows; Settings comes back to the chat |
 
 Not covered by a test on the Mac: recording a voice message (it needs the microphone permission dialog).
 

@@ -133,13 +133,15 @@ struct RootView: View {
         }
         .quickLookPreview($m.previewURL)
         .gesture(DragGesture(minimumDistance: 30).onEnded { g in // swipe right from the left edge: back
-            if !model.locked, g.startLocation.x < 30, g.translation.width > 80, abs(g.translation.height) < 60 { model.back() }
+            if !Platform.isMac, !model.locked, g.startLocation.x < 30, g.translation.width > 80, abs(g.translation.height) < 60 { model.back() }
         })
     }
 
     /// The current screen.
     @ViewBuilder private var screen: some View {
         switch model.screen {
+        // The Mac window shows the three levels at once: Hermes, profiles and chats on the left, the chat on the right.
+        case .home where Platform.isMac, .conversations where Platform.isMac, .chat where Platform.isMac: MacWindow()
         case .home: HomeScreen()
         case let .addServer(repairId): AddServerScreen(repairId: repairId)
         case let .conversations(s, p): ConversationsScreen(serverId: s, profile: p)

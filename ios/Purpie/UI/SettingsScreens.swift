@@ -153,7 +153,7 @@ struct AddServerScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
             TestResult()
-            Note(text: "A code works once and for 5 minutes. Messages, chat names and files are end-to-end encrypted between " +
+            Note(text: "A code works once and for 5 minutes. Messages, chat names and files are encrypted between " +
                  "this device and Izmir.")
         }
         .onAppear { if name.isEmpty { name = repairing?.name ?? "" } }
@@ -169,7 +169,7 @@ struct AddServerScreen: View {
     private func scanned(_ text: String) {
         pairing = text
         guard let p = try? IzmirCrypto.parsePairing(text) else {
-            model.showError("This QR is not an Izmir pairing code.")
+            model.showError("This QR is not a Izmir pairing code.")
             return
         }
         if p.address.isEmpty {
@@ -299,8 +299,8 @@ struct SettingsScreen: View {
                 .padding(.horizontal, 16).padding(.vertical, 4)
             Link("All releases", destination: releasesURL).padding(.horizontal, 16).padding(.vertical, 4)
             Note(text: "Talks directly to your Hermes through the Izmir plugin; there is no Purpie server.")
-            Note(text: "Messages, chat names and files are end-to-end encrypted, over HTTPS with Izmir's own certificate " +
-                 "(or a proxy's public one, when Hermes is set up that way). " +
+            Note(text: "Messages, chat names and files are encrypted between this device and Izmir, inside HTTPS with " +
+                 "Izmir's own certificate (or a proxy's public one, when Hermes is set up that way). " +
                  SealingKey.settingsLine)
             Note(text: "Without background checks, Purpie syncs only while it is open.")
         }

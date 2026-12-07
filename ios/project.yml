@@ -66,7 +66,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: Purpie uses the camera to scan the pairing QR code shown by your Hermes.
         NSMicrophoneUsageDescription: Purpie records voice messages while you hold the microphone button.
-        NSPhotoLibraryUsageDescription: Purpie sends the photos you pick to your Hermes, end-to-end encrypted.
+        NSPhotoLibraryUsageDescription: Purpie sends the photos you pick to your Hermes, encrypted.
         NSFaceIDUsageDescription: Purpie uses Face ID to unlock the app when the app lock is on.
         NSLocalNetworkUsageDescription: Purpie connects to your Hermes on your local network.
         UIBackgroundModes: [fetch]

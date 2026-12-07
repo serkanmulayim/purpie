@@ -9,9 +9,10 @@ Android, iPhone and iPad app for chatting with your own [Hermes Agent](https://g
 [Izmir](https://github.com/serkanmulayim/izmir) plugin. There is no Purpie server: the app talks directly to your
 Hermes.
 
-- **End-to-end encrypted** messages, chat names and files (AES-256-GCM), over HTTPS pinned to Izmir's own
-  certificate. For a Hermes behind an HTTPS proxy such as Cloudflare Tunnel (Izmir's setup route 3), the app checks
-  the proxy's certificate against public certificate authorities instead; the pairing code says which.
+- Messages, chat names and files are **encrypted between the app and Izmir** (AES-256-GCM), in addition to HTTPS
+  pinned to Izmir's own certificate. Izmir decrypts them and passes them to Hermes and to the model provider. For a
+  Hermes behind an HTTPS proxy such as Cloudflare Tunnel (Izmir's setup route 3), the app checks the proxy's
+  certificate against public certificate authorities instead; the pairing code says which.
 - **QR pairing** from `hermes izmir pair`, with the pairing passphrase when the Hermes has one; one QR covers every
   profile of that Hermes.
 - **Post-quantum cryptography (PQC)** on Android 17 or newer and iOS 26 or newer: ML-KEM-1024 and ML-DSA-87 next
@@ -96,7 +97,8 @@ Put your Apple team id (Xcode → Settings → Accounts) in `ios/Config/Local.xc
 ## Mac
 
 The Mac app is the iOS app built for the Mac (Mac Catalyst), so its code is in [`ios/`](ios); [`macos/`](macos) holds
-the build script. It pairs with the pasted pairing text (no QR scanning) and has no camera button. Return sends a message
+the build script. Its window shows the Hermes (a menu), its profiles (one row each, in a section that folds) and the chat list on the left, and the open
+chat on the right. It pairs with the pasted pairing text (no QR scanning) and has no camera button. Return sends a message
 (Shift+Return starts a new line); one click on the mic starts a voice message, 🗑 deletes it and ↑ sends it. It needs the same
 Apple team id in `ios/Config/Local.xcconfig` as above:
 
