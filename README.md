@@ -5,8 +5,8 @@
 
 <img src="shared/brand/logo.png" alt="Purpie logo" width="160">
 
-Android, iPhone and iPad app for chatting with your own agent. The agent is a server that speaks SSMP (the
-Sealwing secure messaging protocol): Sealwing, or
+Purpie is a client app (Android, iOS, macOS) for chatting with your own agent. The agent is a server that speaks
+SSMP (the Sealwing secure messaging protocol): Sealwing, or
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) with the
 [Sealish](https://github.com/serkanmulayim/sealish) plugin. There is no Purpie server: the app talks directly to
 your agent.
@@ -32,9 +32,9 @@ your agent.
   pickers as cards.
 - **Notifications** (Settings → Notifications):
   - **Android:** "Notify in the background" shows replies and approvals at once, and a tap opens the chat.
-  - **iPhone and iPad:** the same notifications arrive when iOS lets the app check (about every 15 minutes or
+  - **iOS:** the same notifications arrive when iOS lets the app check (about every 15 minutes or
     more).
-  - **Through ntfy** (experimental, off by default, mostly for iPhones): "You have messages in Purpie" at once,
+  - **Through ntfy** (experimental, off by default, mostly for iOS): "You have messages in Purpie" at once,
     from the [ntfy](https://ntfy.sh) server that Sealish runs on the agent's machine; a tap opens Purpie. See
     [Sealish's notifications chapter](https://github.com/serkanmulayim/sealish/blob/main/docs/chapters/notifications.md)
     for details.
@@ -42,9 +42,9 @@ your agent.
   newest 500 messages per chat are kept (Settings → Chats on this phone); older ones load while scrolling up.
 - **Files kept encrypted** too: tap a file to open it; long-press for **Save to…** (any folder, Google Drive) or
   **Share…**. Kept 1 week, 1 month or forever (Settings).
-- **Device keys held by the device's key store** (Android Keystore; Secure Enclave on iPhone and iPad): they sign
+- **Device keys held by the device's key store** (Android Keystore; Secure Enclave on iOS): they sign
   every call and receive the encryption keys. Android has no ML-KEM in its key store, so that key is a software key
-  saved encrypted by a Keystore key; Settings, under the agent, says where each key is. On iPhone and iPad (iOS 26)
+  saved encrypted by a Keystore key; Settings, under the agent, says where each key is. On iOS 26
   the saved encryption keys open only with a secret that the Secure Enclave computes.
 - **App lock** (optional, Settings → App lock): fingerprint, face or the device's own screen lock when Purpie
   opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
@@ -60,7 +60,7 @@ your agent.
      [release](https://github.com/serkanmulayim/purpie/releases/latest) on the phone, download
      `purpie-<version>.apk` and open it. Allow installs from your browser or file app when asked. Later releases
      install over it.
-   - **iPhone and iPad** (iOS 17 or newer): build it with Xcode, see [iPhone and iPad](#iphone-and-ipad). There
+   - **iOS** (17 or newer): build it with Xcode, see [iOS](#ios). There
      is no App Store or TestFlight build yet.
 2. On the agent's machine, set up the agent: Sealwing (`sealwing setup`, `sealwing run`, `sealwing pair`), or
    Hermes with Sealish ([Sealish install](https://github.com/serkanmulayim/sealish#install)).
@@ -78,7 +78,7 @@ Runs on Android 12 or newer. Building requires the Android SDK (API 37) and JDK 
 cd android && ./gradlew testDebugUnitTest installDebug
 ```
 
-Folders: `android/` (Android app), `ios/` (iPhone and iPad app), `macos/` (builds the Mac app from `ios/`), `shared/` (logo, icon and the SSMP test vectors,
+Folders: `android/` (Android app), `ios/` (iOS app), `macos/` (builds the Mac app from `ios/`), `shared/` (logo, icon and the SSMP test vectors,
 used by both).
 
 Releases: **Actions → Android Release → Run workflow** (patch, minor or major; patch by default). It takes the next
@@ -86,7 +86,7 @@ version after the last `v*` tag (the first is `v0.0.1`), runs the unit tests, bu
 key (repository secrets) and publishes it with install steps and the changes since the previous release.
 An app installed with `installDebug` has another signature: uninstall it once before installing a release.
 
-## iPhone and iPad
+## iOS
 
 The iOS app is in [`ios/`](ios) (iOS 17 or newer). It has the same features. Notifications come from background checks, which iOS schedules, or at once through ntfy (Settings → Notifications).
 Building requires Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
@@ -96,7 +96,7 @@ cd ios && xcodegen && open Purpie.xcodeproj
 ```
 
 Put your Apple team id (Xcode → Settings → Accounts) in `ios/Config/Local.xcconfig` as
-`DEVELOPMENT_TEAM = <id>`, connect the iPhone or iPad and press **Run**. Details:
+`DEVELOPMENT_TEAM = <id>`, connect the iOS device and press **Run**. Details:
 [testing](docs/chapters/testing.md#6-iphone-and-ipad).
 
 ## Mac
