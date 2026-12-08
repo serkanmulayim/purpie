@@ -354,7 +354,7 @@ class SsmpApiTest {
         assertTrue("stored bodies stay encrypted", !raw.toString().contains("Merhaba"))
         val conversations = events.filter { it["kind"]!!.jsonPrimitive.content == "conversation" }.map { it["data"]!!.jsonObject }
         val messages = events.filter { it["kind"]!!.jsonPrimitive.content == "message" }.map { it["data"]!!.jsonObject }
-        val opened = api.openStored(conversations, messages)
+        val opened = api.openStored("default", conversations, messages)
         assertEquals("Home", opened.single { it.kind == "conversation" }.data["title"]!!.jsonPrimitive.content)
         assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)
     }
@@ -377,6 +377,8 @@ class SsmpApiTest {
         api.renameConversation("default", "c9", "New name")
         assertEquals(listOf("PATCH", "GET", "PATCH"), seen.takeLast(3).map { it.method })
         assertEquals("k3", paired.keyring.current)
+        // A server with one key set is never asked for a profile's keys.
+        assertTrue(!paired.keyring.perProfile && seen.none { it.url.encodedPath.startsWith("/v1/p/") && it.url.encodedPath.endsWith("/keys") })
     }
 
     /**
@@ -404,7 +406,7 @@ class SsmpApiTest {
         val device = paired.keyring.device
         for (ring in listOf(paired.keyring, Keyring.fromJson(paired.keyring.toJson()) { _, _, _ -> device }!!)) {
             assertNotNull(ring.kek("k1"))
-            val opened = SsmpApi(base(), ring).openStored(
+            val opened = SsmpApi(base(), ring).openStored("default",
                 cached.filter { it["kind"]!!.jsonPrimitive.content == "conversation" }.map { it["data"]!!.jsonObject },
                 cached.filter { it["kind"]!!.jsonPrimitive.content == "message" }.map { it["data"]!!.jsonObject })
             assertEquals("Merhaba", opened.single { it.kind == "message" }.data["body"]!!.jsonObject["text"]!!.jsonPrimitive.content)

@@ -292,7 +292,7 @@ struct SsmpApiTests {
         let raw = try await api.syncRaw(profile: "default", cursor: 0, wait: 0)
         #expect(!raw.text.contains("Merhaba"))
         let events = raw["events"]!.array!
-        let opened = try await api.openStored(
+        let opened = try await api.openStored(profile: "default",
             conversations: events.filter { $0.s("kind") == "conversation" }.map { $0["data"]! },
             messages: events.filter { $0.s("kind") == "message" }.map { $0["data"]! })
         #expect(opened.first { $0.kind == "conversation" }?.data["title"]?.string == "Home")
@@ -314,6 +314,9 @@ struct SsmpApiTests {
         try await api.renameConversation(profile: "default", conversationId: "c9", title: "New name")
         #expect(server.seen.suffix(3).map { $0.httpMethod! } == ["PATCH", "GET", "PATCH"])
         #expect(paired.keyring.current == "k3")
+        // A server with one key set is never asked for a profile's keys.
+        #expect(!paired.keyring.perProfile)
+        #expect(!server.seen.contains { $0.url!.path.hasPrefix("/v1/p/") && $0.url!.path.hasSuffix("/keys") })
     }
 
     /// After a relock (`hermes sealish rotate-keys --relock`) the stored items are under the new KEK and the server has deleted the old one: the
@@ -337,7 +340,7 @@ struct SsmpApiTests {
         let loaded = try #require(Keyring.fromJSON(paired.keyring.toJSON(), keysFor: { _ in device }))
         for ring in [paired.keyring, loaded] {
             #expect(ring.kek("k1") != nil)
-            let opened = try await SsmpApi(base, keyring: ring, http: server).openStored(
+            let opened = try await SsmpApi(base, keyring: ring, http: server).openStored(profile: "default",
                 conversations: cached.filter { $0.s("kind") == "conversation" }.map { $0["data"]! },
                 messages: cached.filter { $0.s("kind") == "message" }.map { $0["data"]! })
             #expect(opened.first { $0.kind == "message" }?.data["body"]?["text"]?.string == "Merhaba")

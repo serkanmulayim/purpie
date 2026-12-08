@@ -237,9 +237,11 @@ public final class SsmpApi: Sendable {
         }
     }
 
-    /// Fetch the KEKs again (after a rotation, or for a message with an unknown key id).
-    public func refreshKeys() async throws {
-        try keys().take(try await callJSON("GET", "/v1/keys"))
+    /// Fetch a profile's KEKs (its first use, after a rotation, or for a message with an unknown key id): from the
+    /// profile at a server with keys per profile, else the server's one set.
+    public func refreshKeys(profile: String) async throws {
+        let ring = try keys()
+        try ring.take(try await callJSON("GET", ring.perProfile ? "\(p(profile))/keys" : "/v1/keys"), profile: profile)
         onKeysChanged()
     }
 
@@ -249,15 +251,15 @@ public final class SsmpApi: Sendable {
         return keyring
     }
 
-    /// A wire message (body sealed in "enc") as one with a plain "body"; unreadable ones say so.
-    func openMessage(_ m: JSON) -> JSON {
+    /// A wire message of a profile (body sealed in "enc") as one with a plain "body"; unreadable ones say so.
+    func openMessage(_ profile: String, _ m: JSON) -> JSON {
         let conv = m["conversation_id"]?.string ?? ""
         let id = m["id"]?.string ?? ""
         let sender = m["sender"]?.string ?? ""
         let type = m["type"]?.string ?? ""
         do {
             let ring = try keys()
-            let plain = try SsmpCrypto.openEnvelope(m["enc"], kekFor: ring.kek) {
+            let plain = try SsmpCrypto.openEnvelope(m["enc"], kekFor: { ring.kek($0, profile: profile) }) {
                 SsmpCrypto.msgAad(conv, id, sender, type, $0)
             }
             return m.with("body", try JSON.parse(plain))
@@ -266,12 +268,13 @@ public final class SsmpApi: Sendable {
         }
     }
 
-    /// A wire conversation (title sealed) as one with a plain title.
-    func openConversation(_ c: JSON) -> JSON {
+    /// A wire conversation of a profile (title sealed) as one with a plain title.
+    func openConversation(_ profile: String, _ c: JSON) -> JSON {
         let id = c["id"]?.string ?? ""
         let title: String
         if let ring = keyring,
-           let plain = try? SsmpCrypto.openEnvelope(c["title"], kekFor: ring.kek, aads: { SsmpCrypto.titleAad(id, $0) }) {
+           let plain = try? SsmpCrypto.openEnvelope(c["title"], kekFor: { ring.kek($0, profile: profile) },
+                                                   aads: { SsmpCrypto.titleAad(id, $0) }) {
             title = String(decoding: plain, as: UTF8.self)
         } else {
             title = "🔒 Chat"
@@ -279,20 +282,32 @@ public final class SsmpApi: Sendable {
         return c.with("title", .string(title))
     }
 
-    /// Whether [element] names a KEK this device does not have.
-    private func unknownKey(_ element: JSON) -> Bool {
+    /// Whether [element], of a profile, names a KEK this device does not have for that profile.
+    private func unknownKey(_ profile: String, _ element: JSON) -> Bool {
         switch element {
         case let .object(pairs):
-            if case let .string(k)? = element["kek"], keyring?.kek(k) == nil { return true }
-            return pairs.contains { unknownKey($0.1) }
-        case let .array(items): return items.contains { unknownKey($0) }
+            if case let .string(k)? = element["kek"], keyring?.kek(k, profile: profile) == nil { return true }
+            return pairs.contains { unknownKey(profile, $0.1) }
+        case let .array(items): return items.contains { unknownKey(profile, $0) }
         default: return false
         }
     }
 
-    /// Fetch keys first if [element] uses one this device lacks (after a rotation on the server).
-    private func ensureKeys(_ element: JSON) async {
-        if unknownKey(element) { try? await refreshKeys() }
+    /// Whether a sync answer of a profile says its keys changed: it names a current KEK ("kek") other than the one
+    /// this device has for that profile, or it carries a "keys" event.
+    private func keysChanged(_ profile: String, _ element: JSON) -> Bool {
+        guard let events = element["events"]?.array else { return false }
+        if let named = element["kek"]?.string, named != keyring?.currentId(profile) { return true }
+        return events.contains { $0["kind"]?.string == "keys" }
+    }
+
+    /// Fetch the profile's keys first if they were never fetched (a server with keys per profile), [element] uses one
+    /// this device lacks, or it says the keys changed (after a rotation on the server).
+    private func ensureKeys(_ profile: String, _ element: JSON) async {
+        guard let keyring else { return }
+        if !keyring.hasKeys(profile) || unknownKey(profile, element) || keysChanged(profile, element) {
+            try? await refreshKeys(profile: profile)
+        }
     }
 
     /// Profiles this agent serves right now.
@@ -388,15 +403,15 @@ public final class SsmpApi: Sendable {
     /// Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened.
     private func sendSealed(profile: String, id: String, conversationId: String, type: String, plain: JSON) async throws -> MessageOut {
         let ring = try keys()
-        let answer = try await withCurrentKey {
-            let env = try SsmpCrypto.sealEnvelope(ring.current, try ring.currentKek(), plain.data) {
+        let answer = try await withCurrentKey(profile) {
+            let env = try SsmpCrypto.sealEnvelope(ring.currentId(profile), try ring.currentKek(profile), plain.data) {
                 SsmpCrypto.msgAad(conversationId, id, "user", type, $0)
             }
             let req = obj(("id", .string(id)), ("conversation_id", .string(conversationId)), ("type", .string(type)), ("enc", env))
             return try await self.callJSON("POST", "\(self.p(profile))/messages", body: req)
         }
-        await ensureKeys(answer)
-        return MessageOut(json: openMessage(answer["message"] ?? .object([])))
+        await ensureKeys(profile, answer)
+        return MessageOut(json: openMessage(profile, answer["message"] ?? .object([])))
     }
 
     /// Send a text message (or /command).
@@ -415,16 +430,16 @@ public final class SsmpApi: Sendable {
     /// Answer a card with one of its option values (or "other"); returns the updated card.
     public func answerCard(profile: String, messageId: String, value: String) async throws -> MessageOut {
         let answer = try await callJSON("POST", "\(p(profile))/cards/\(messageId)/answer", body: obj(("value", .string(value))))
-        await ensureKeys(answer)
-        return MessageOut(json: openMessage(answer["message"] ?? .object([])))
+        await ensureKeys(profile, answer)
+        return MessageOut(json: openMessage(profile, answer["message"] ?? .object([])))
     }
 
     /// Rename a conversation of one profile (the title is sealed).
     public func renameConversation(profile: String, conversationId: String, title: String) async throws {
         let ring = try keys()
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try await withCurrentKey {
-            let env = try SsmpCrypto.sealEnvelope(ring.current, try ring.currentKek(), Data(clean.utf8)) {
+        _ = try await withCurrentKey(profile) {
+            let env = try SsmpCrypto.sealEnvelope(ring.currentId(profile), try ring.currentKek(profile), Data(clean.utf8)) {
                 SsmpCrypto.titleAad(conversationId, $0)
             }
             return try await self.call("PATCH", "\(self.p(profile))/conversations/\(conversationId)",
@@ -432,13 +447,15 @@ public final class SsmpApi: Sendable {
         }
     }
 
-    /// Run [attempt], which seals with the current KEK and sends. The server refuses a KEK that is not its current one
-    /// with "old_key" (it rotated since this device fetched the keys): fetch them and run [attempt] once more.
-    private func withCurrentKey<T>(_ attempt: () async throws -> T) async throws -> T {
+    /// Run [attempt], which seals with the profile's current KEK and sends; the keys are fetched first when this device
+    /// has none for the profile yet (a server with keys per profile). The server refuses a KEK that is not its current
+    /// one with "old_key" (it rotated since this device fetched the keys): fetch them and run [attempt] once more.
+    private func withCurrentKey<T>(_ profile: String, _ attempt: () async throws -> T) async throws -> T {
+        if !(try keys().hasKeys(profile)) { try await refreshKeys(profile: profile) }
         do {
             return try await attempt()
         } catch let e as ApiError where e.error == "old_key" {
-            try await refreshKeys()
+            try await refreshKeys(profile: profile)
             return try await attempt()
         }
     }
@@ -450,7 +467,7 @@ public final class SsmpApi: Sendable {
 
     /// Events of one profile after [cursor], opened; waits up to [wait] seconds for new ones.
     public func sync(profile: String, cursor: Int64, wait: Int) async throws -> SyncOut {
-        try await openSync(try await syncRaw(profile: profile, cursor: cursor, wait: wait))
+        try await openSync(profile: profile, try await syncRaw(profile: profile, cursor: cursor, wait: wait))
     }
 
     /// A sync answer as the server sent it (bodies and titles still encrypted), for the local cache.
@@ -458,15 +475,15 @@ public final class SsmpApi: Sendable {
         try await callJSON("GET", "\(p(profile))/sync?cursor=\(cursor)&wait=\(wait)")
     }
 
-    /// Open a raw sync answer (fetching new keys first if it names one this device lacks).
-    public func openSync(_ answer: JSON) async throws -> SyncOut {
-        await ensureKeys(answer)
+    /// Open a raw sync answer of a profile (fetching its keys first if it names one this device lacks).
+    public func openSync(profile: String, _ answer: JSON) async throws -> SyncOut {
+        await ensureKeys(profile, answer)
         let events = (answer["events"]?.array ?? []).map { e -> Event in
             let data = e["data"] ?? .object([])
             let opened: JSON
             switch e["kind"]?.string {
-            case "message": opened = openMessage(data)
-            case "conversation": opened = openConversation(data)
+            case "message": opened = openMessage(profile, data)
+            case "conversation": opened = openConversation(profile, data)
             default: opened = data
             }
             return Event(seq: e["seq"]?.int ?? 0, kind: e["kind"]?.string ?? "", data: opened)
@@ -486,10 +503,10 @@ public final class SsmpApi: Sendable {
                            (before.isEmpty ? "" : "&before=\(before)"))
     }
 
-    /// Wire conversations and messages (e.g. from the cache or a page) as sync events, opened for display.
-    public func openStored(conversations: [JSON], messages: [JSON]) async throws -> [Event] {
+    /// Wire conversations and messages of a profile (e.g. from the cache or a page) as sync events, opened for display.
+    public func openStored(profile: String, conversations: [JSON], messages: [JSON]) async throws -> [Event] {
         let events = conversations.map { obj(("seq", 0), ("kind", "conversation"), ("data", $0)) } +
             messages.map { obj(("seq", 0), ("kind", "message"), ("data", $0)) }
-        return try await openSync(obj(("events", .array(events)), ("cursor", 0))).events
+        return try await openSync(profile: profile, obj(("events", .array(events)), ("cursor", 0))).events
     }
 }

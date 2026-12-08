@@ -193,7 +193,7 @@ class PostQuantumApiTest {
         assertEquals(Compat.OK, health.compat)
         // A key rotation: the new KEK arrives locked to both key-agreement keys.
         keks["k2"] = SsmpCrypto.newKey()
-        api.refreshKeys()
+        api.refreshKeys("default")
         assertEquals("k2", paired.keyring.current)
         // The keyring survives saving and loading (the ML-KEM seed travels with it; it is sealed by Secrets).
         val again = Keyring.fromJson(paired.keyring.toJson()) { _, seed, dsaSeed ->
@@ -285,10 +285,10 @@ class PostQuantumApiTest {
         val api = SsmpApi(base(), paired.keyring)
         keks["k2"] = SsmpCrypto.newKey()
         keysWithoutPq = true
-        assertThrows(app.purpie.crypto.CryptoException::class.java) { runBlocking { api.refreshKeys() } }
+        assertThrows(app.purpie.crypto.CryptoException::class.java) { runBlocking { api.refreshKeys("default") } }
         assertEquals("k1", paired.keyring.current)
         keysWithoutPq = false
-        api.refreshKeys()
+        api.refreshKeys("default")
         assertEquals("k2", paired.keyring.current)
     }
 

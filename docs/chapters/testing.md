@@ -80,6 +80,7 @@ from outside an app store until that protection is turned off. The phone reaches
 |---|---|---|
 | Unit tests | `cd android && ./gradlew testDebugUnitTest` | nothing else |
 | The whole app against a real Sealish | `android/scripts/e2e.sh` | a running emulator |
+| The app against a real Sealwing | `shared/scripts/sealwing_e2e.sh android` (or `ios`, `mac`) | a Sealwing checkout next to this repo (`../sealwing`, or `SEALWING_DIR`), Rust |
 
 The unit tests run on GitHub for every push (the badge in the README); the end-to-end tests run on this computer only
 (there is no GitHub workflow for them).
@@ -92,6 +93,24 @@ codes and runs the UI tests (`android/app/src/androidTest`) on the running emula
 `TIMEOUT_SCALE=3 RETRIES=1` for slow machines). The tests are the same flows as the iOS table in section 6. Each test
 runs in its own process on an app without data. The build removes Purpie (debug) from the emulator afterwards. A
 failed test leaves a screenshot in `android/app/build/outputs/connected_android_test_additional_output`.
+
+**The two kinds of server.** A server has one set of key-encryption keys (KEKs: they lock the key of each message) for all its profiles, or one set per
+profile (keys per profile). The app learns the kind from the pairing answer only: with keys inside it is one key
+set (Sealish), with the device id only it is keys per profile (Sealwing). It saves the kind with the pairing; a
+pairing saved before this existed is one key set.
+
+| | One key set | Keys per profile |
+|---|---|---|
+| Keys arrive | In the pairing answer, later from `GET /v1/keys` | From `GET /v1/p/{profile}/keys`, before the first message of that profile is opened or sealed |
+| Fetched again | On an unknown key id, a `keys` event, a `kek` in `sync` that is not the current one, 409 `old_key` | The same, for that profile only |
+| Kept | One set for the server | One set per profile; one profile's keys are never used for another |
+
+`sealwing_e2e.sh` builds Sealwing, starts it on port 8798 in a new home with the profiles `home` and `work` and an
+echo model (`shared/scripts/echo_model.py`), and runs one UI test (`SealwingFlowTest`, `SealwingFlowTests`): pairing,
+both profiles listed, a message sent and answered in each, then a key rotation in `home` and a profile added on the
+server while the app is open, and a message in every profile again. The unit tests cover both kinds with stand-in
+servers and check their request logs (`KeysPerProfileApiTest.kt`, `KeysPerProfileApiTests.swift`): no `GET /v1/keys`
+to a server with keys per profile, no `GET /v1/p/{profile}/keys` to a server with one key set.
 
 What stands in for what cannot run in a test: the QR scanner gets its code, the app lock's unlock gets its result
 without the system dialog, and the app can act as an older Android

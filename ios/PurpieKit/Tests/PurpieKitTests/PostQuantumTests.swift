@@ -317,7 +317,7 @@ struct PostQuantumApiTests {
         #expect(health.postQuantum && health.compat == .ok)
         // A key rotation: the new KEK arrives locked to both key-agreement keys.
         server.keks.append(("k2", SsmpCrypto.newKey()))
-        try await api.refreshKeys()
+        try await api.refreshKeys(profile: "default")
         #expect(paired.keyring.current == "k2")
     }
 
@@ -400,10 +400,10 @@ struct PostQuantumApiTests {
         #expect(try await api.profiles().first?.name == "Home")
         server.keks.append(("k2", SsmpCrypto.newKey()))
         server.keysWithoutPq = true
-        await #expect(throws: CryptoError.self) { try await api.refreshKeys() }
+        await #expect(throws: CryptoError.self) { try await api.refreshKeys(profile: "default") }
         #expect(paired.keyring.current == "k1")
         server.keysWithoutPq = false
-        try await api.refreshKeys()
+        try await api.refreshKeys(profile: "default")
         #expect(paired.keyring.current == "k2")
     }
 

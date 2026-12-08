@@ -21,23 +21,6 @@ final class MacFlowTests: EchoTestCase {
     /// A text box with several lines (the pairing text, the message box) is a text view on the Mac.
     private func box(_ id: String) -> XCUIElement { app.textViews[id] }
 
-    /// Pair by pasting the pairing text only: the address is inside the code, so the address fields stay empty.
-    private func pairByPasting() {
-        let field = wait(box("Pairing text (ssmp1.…)"), 15, "the first start shows Add an agent")
-        field.click()
-        // Pasted, as a person does it (typing some 200 characters through this Mac's keyboard loses some when
-        // anything else is typed meanwhile). The clipboard gets its text back afterwards.
-        let kept = UIPasteboard.general.string
-        UIPasteboard.general.string = nextCode()
-        app.menuBars.menuBarItems["Edit"].click() // the tests' Command and Shift keys do not reach a Mac Catalyst app
-        wait(app.menuItems["Paste"], 5).click()
-        wait(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '✓ Code'")).firstMatch, 10, "the pasted code was not read")
-        UIPasteboard.general.string = kept ?? ""
-        XCTAssertEqual(app.textFields["Host name or IP"].value as? String ?? "", "", "the address field was filled in")
-        wait(app.buttons["pair"]).click()
-        wait(app.buttons["newChat"], 30, "pairing reaches the window with the chat list")
-    }
-
     /// Start a new chat from the sidebar (the echo gateway has one profile, so there is no profile row to click).
     private func newChat() -> XCUIElement {
         wait(app.buttons["newChat"]).click()

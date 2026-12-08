@@ -76,7 +76,7 @@ enum Notifier {
             for (key, cursor) in cursors where key.hasPrefix("\(server.id)/") {
                 let profile = String(key.dropFirst(server.id.count + 1))
                 guard let raw = try? await api.syncRaw(profile: profile, cursor: cursor, wait: 0),
-                      let out = try? await api.openSync(raw) else { continue }
+                      let out = try? await api.openSync(profile: profile, raw) else { continue }
                 cache.saveEvents(server: server.id, profile: profile, events: raw["events"]?.array ?? [], cursor: out.cursor,
                                  limit: prefs.cacheLimit)
                 cursors[key] = out.cursor

@@ -131,8 +131,8 @@ class EchoTestCase: XCTestCase {
 
     // MARK: - Steps shared by the tests
 
-    /// Pair by pasting the pairing text and typing the address, then wait for Home with the echo profile.
-    func pairByHand() {
+    /// Pair by pasting the pairing text and typing the address, then wait for Home with [profile] (the echo profile).
+    func pairByHand(profile: String = "default") {
         let field = wait(app.textFields["Pairing text (ssmp1.…)"], 15, "the first start shows Add an agent")
         field.tap()
         field.typeText(nextCode())
@@ -145,13 +145,31 @@ class EchoTestCase: XCTestCase {
             portField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + port)
         }
         app.buttons["pair"].tap()
-        waitForHome()
+        waitForHome(profile: profile)
     }
 
-    /// Wait for Home with the echo profile online.
-    func waitForHome() {
+    /// Wait for Home with [profile] (the echo profile) listed.
+    func waitForHome(profile: String = "default") {
         wait(app.staticTexts["Profiles"], 30, "pairing reaches Home")
-        wait(app.buttons["profile-default"], 30, "the profile list arrives")
+        wait(app.buttons["profile-\(profile)"], 30, "the profile list arrives")
+    }
+
+    /// On the Mac, pair by pasting the pairing text only: the address is inside the code, so the address fields stay
+    /// empty.
+    func pairByPasting() {
+        let field = wait(app.textViews["Pairing text (ssmp1.…)"], 15, "the first start shows Add an agent")
+        field.click()
+        // Pasted, as a person does it (typing some 200 characters through this Mac's keyboard loses some when
+        // anything else is typed meanwhile). The clipboard gets its text back afterwards.
+        let kept = UIPasteboard.general.string
+        UIPasteboard.general.string = nextCode()
+        app.menuBars.menuBarItems["Edit"].click() // the tests' Command and Shift keys do not reach a Mac Catalyst app
+        wait(app.menuItems["Paste"], 5).click()
+        wait(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '✓ Code'")).firstMatch, 10, "the pasted code was not read")
+        UIPasteboard.general.string = kept ?? ""
+        XCTAssertEqual(app.textFields["Host name or IP"].value as? String ?? "", "", "the address field was filled in")
+        wait(app.buttons["pair"]).click()
+        wait(app.buttons["newChat"], 30, "pairing reaches the window with the chat list")
     }
 
     /// From Home: open the profile and start a new chat.

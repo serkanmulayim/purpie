@@ -102,7 +102,7 @@ class KeyringTest {
         // A message sealed under each key opens with the ring.
         for ((id, key) in listOf("k1" to k1, "k3" to k3)) {
             val env = SsmpCrypto.sealEnvelope(id, key, "hi".toByteArray()) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
-            assertEquals("hi", String(SsmpCrypto.openEnvelope(env, ring::kek) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }))
+            assertEquals("hi", String(SsmpCrypto.openEnvelope(env, { ring.kek(it) }) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }))
         }
     }
 
@@ -158,9 +158,9 @@ class KeyringTest {
         assertThrows(CryptoException::class.java) { old.take(rotated) }
         new.take(rotated)
         val env = SsmpCrypto.sealEnvelope("k2", k2, "new".toByteArray()) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
-        assertEquals("new", String(SsmpCrypto.openEnvelope(env, new::kek) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }))
+        assertEquals("new", String(SsmpCrypto.openEnvelope(env, { new.kek(it) }) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }))
         assertThrows(SsmpCrypto.UnknownKey::class.java) {
-            SsmpCrypto.openEnvelope(env, old::kek) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
+            SsmpCrypto.openEnvelope(env, { old.kek(it) }) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
         }
     }
 
@@ -194,6 +194,148 @@ class KeyringTest {
         assertNull(Keyring.fromJson(saved.dropLast(5)) { _, _, _ -> phone })
         assertNull(Keyring.fromJson("") { _, _, _ -> phone })
         assertNull(Keyring.fromJson(saved) { _, _, _ -> device(!pq) })
+    }
+
+    /** The opened box of a pairing answer: the device id and, from a server with one key set, [delivery]. */
+    private fun box(delivery: JsonObject? = null, deviceId: String = "d1"): JsonObject =
+        JsonObject(mapOf("device_id" to kotlinx.serialization.json.JsonPrimitive(deviceId)) + (delivery ?: emptyMap()))
+
+    /** A ring paired from [box]; the server's ML-DSA key is given in post-quantum mode. */
+    private fun paired(phone: DeviceKeys, box: JsonObject): Keyring = Keyring.fromPairing(box, phone,
+        SsmpCrypto.publicBytes(static.public), if (phone.pq) PostQuantum.dsaPublic(PostQuantum.newDsaSeed()) else null)
+
+    /** A pairing box with keys is from a server with one key set: every profile uses that set. */
+    @Test
+    fun oneKeySetServesEveryProfile() = modes.forEach { pq ->
+        val phone = device(pq)
+        val k1 = SsmpCrypto.newKey(); val k2 = SsmpCrypto.newKey()
+        val ring = paired(phone, box(delivery(phone, mapOf("k1" to k1), "k1")))
+        assertTrue(!ring.perProfile)
+        for (profile in listOf("default", "work")) {
+            assertTrue(ring.hasKeys(profile))
+            assertEquals("k1", ring.currentId(profile))
+            assertArrayEquals(k1, ring.currentKek(profile))
+            assertArrayEquals(k1, ring.kek("k1", profile))
+        }
+        // A rotation fetched while one profile is open is the rotation of all of them.
+        ring.take(delivery(phone, mapOf("k1" to k1, "k2" to k2), "k2"), "work")
+        assertEquals("k2", ring.currentId("default"))
+        assertArrayEquals(k2, ring.currentKek("default"))
+        assertEquals("k2", ring.current)
+        // Saved and read back: the same kind.
+        val back = Keyring.fromJson(ring.toJson()) { _, _, _ -> phone }!!
+        assertTrue(!back.perProfile)
+        assertArrayEquals(k2, back.currentKek("work"))
+        // Refused at pairing as in a later delivery: a box whose keys lack a part, or are for another device id.
+        val delivered = delivery(phone, mapOf("k1" to k1), "k1")
+        val refused = mapOf(
+            "keys without the one-time key" to box(delivered.without("epk")),
+            "keys without the current key id" to box(delivered.without("current")),
+            "keys for another device id" to box(delivery(phone, mapOf("k1" to k1), "k1", deviceId = "d2")),
+            "no device id" to delivered,
+        ) + if (pq) mapOf("keys without the ML-KEM part" to box(delivered.without("pq"))) else emptyMap()
+        refused.forEach { (name, answer) ->
+            assertThrows("pq=$pq: $name", CryptoException::class.java) { paired(phone, answer) }
+        }
+    }
+
+    /** Pairing again may change the kind: the new pairing has the new kind and none of the old pairing's keys. */
+    @Test
+    fun pairingAgainMayChangeTheKind() = modes.forEach { pq ->
+        val k1 = SsmpCrypto.newKey()
+        val before = device(pq, "old")
+        val old = paired(before, box(delivery(before, mapOf("k1" to k1), "k1")))
+        val after = device(pq, "new")
+        val new = paired(after, box(deviceId = "d2"))
+        assertTrue(!old.perProfile && new.perProfile)
+        assertTrue(!new.hasKeys("home") && new.kek("k1", "home") == null && new.kek("k1") == null)
+        // And the other way round: from keys per profile to one key set.
+        new.take(delivery(after, mapOf("h1" to k1), "h1", deviceId = "d2"), "home")
+        val third = device(pq, "third")
+        val again = paired(third, box(delivery(third, mapOf("k2" to k1), "k2", deviceId = "d3"), deviceId = "d3"))
+        assertTrue(!again.perProfile && again.kek("h1", "home") == null)
+        assertEquals("k2", again.currentId("home"))
+    }
+
+    /** A pairing saved before servers with keys per profile existed is a server with one key set. */
+    @Test
+    fun pairingSavedByAnEarlierVersionIsOneKeySet() {
+        val phone = device(false, "alias-1")
+        val k1 = SsmpCrypto.newKey()
+        val saved = buildJsonObject {
+            put("deviceId", "d1"); put("keyAlias", "alias-1")
+            put("serverKey", SsmpCrypto.b64e(SsmpCrypto.publicBytes(static.public)))
+            put("keks", buildJsonObject { put("k1", SsmpCrypto.b64e(k1)) }); put("current", "k1")
+        }.toString()
+        val back = Keyring.fromJson(saved) { _, _, _ -> phone }!!
+        assertTrue(!back.perProfile)
+        assertEquals("k1", back.current)
+        assertArrayEquals(k1, back.currentKek("default"))
+        assertArrayEquals(k1, back.kek("k1", "any"))
+    }
+
+    /**
+     * A pairing box with only the device id is from a server with keys per profile: no keys until a profile's
+     * delivery, each profile has its own set, and one profile's keys are never found for another.
+     */
+    @Test
+    fun keysPerProfile() = modes.forEach { pq ->
+        val phone = device(pq, "alias-1")
+        val h1 = SsmpCrypto.newKey(); val h2 = SsmpCrypto.newKey(); val w1 = SsmpCrypto.newKey()
+        val ring = paired(phone, box())
+        assertTrue(ring.perProfile)
+        assertEquals("d1", ring.deviceId)
+        assertEquals(pq, ring.pq)
+        for (profile in listOf("home", "work", "")) {
+            assertTrue(!ring.hasKeys(profile))
+            assertEquals("", ring.currentId(profile))
+            assertThrows(CryptoException::class.java) { ring.currentKek(profile) }
+        }
+        ring.take(delivery(phone, mapOf("h1" to h1), "h1"), "home")
+        assertTrue(ring.hasKeys("home") && !ring.hasKeys("work"))
+        assertNull(ring.kek("h1", "work"))
+        // Both profiles name a key "k": each one finds its own.
+        ring.take(delivery(phone, mapOf("w1" to w1, "k" to w1), "w1"), "work")
+        ring.take(delivery(phone, mapOf("h1" to h1, "k" to h1), "h1"), "home")
+        assertEquals("h1", ring.currentId("home")); assertEquals("w1", ring.currentId("work"))
+        assertArrayEquals(h1, ring.currentKek("home")); assertArrayEquals(w1, ring.currentKek("work"))
+        assertArrayEquals(h1, ring.kek("k", "home")); assertArrayEquals(w1, ring.kek("k", "work"))
+        assertNull(ring.kek("w1", "home")); assertNull(ring.kek("h1", "work")); assertNull(ring.kek("h1"))
+        assertEquals("", ring.current) // no key set of the whole server
+        // A message of one profile does not open with the other profile's keys.
+        val env = SsmpCrypto.sealEnvelope("h1", h1, "hi".toByteArray()) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
+        assertEquals("hi", String(SsmpCrypto.openEnvelope(env, { ring.kek(it, "home") }) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }))
+        assertThrows(SsmpCrypto.UnknownKey::class.java) {
+            SsmpCrypto.openEnvelope(env, { ring.kek(it, "work") }) { SsmpCrypto.msgAad("c", "m", "agent", "text", it) }
+        }
+        // A rotation in one profile leaves the other as it was; the old key stays for stored chats.
+        ring.take(delivery(phone, mapOf("h1" to h1, "h2" to h2), "h2"), "home")
+        assertEquals("h2", ring.currentId("home")); assertArrayEquals(h1, ring.kek("h1", "home"))
+        assertEquals("w1", ring.currentId("work")); assertNull(ring.kek("h2", "work"))
+        // Refused as with one key set, and nothing changes: no ML-KEM part, another device id, another phone's keys.
+        val h3 = SsmpCrypto.newKey()
+        val rotation = mapOf("h2" to h2, "h3" to h3)
+        val refused = mapOf(
+            "made for another device id" to delivery(phone, rotation, "h3", deviceId = "d2"),
+            "locked to another phone's keys" to delivery(device(pq), rotation, "h3"),
+            "without keys" to delivery(phone, rotation, "h3").without("keys"),
+        ) + if (pq) mapOf("without the ML-KEM part" to delivery(phone, rotation, "h3").without("pq")) else emptyMap()
+        refused.forEach { (name, answer) ->
+            assertThrows("pq=$pq: $name", CryptoException::class.java) { ring.take(answer, "home") }
+            assertEquals("h2", ring.currentId("home"))
+            assertNull(ring.kek("h3", "home"))
+        }
+        // Saved and read back: the kind and every profile's set.
+        val back = Keyring.fromJson(ring.toJson()) { _, _, _ -> phone }!!
+        assertTrue(back.perProfile)
+        assertEquals("h2", back.currentId("home")); assertEquals("w1", back.currentId("work"))
+        assertArrayEquals(h1, back.kek("h1", "home")); assertArrayEquals(w1, back.currentKek("work"))
+        assertNull(back.kek("w1", "home"))
+        assertTrue(!back.hasKeys("new"))
+        // A profile added later gets its set after being read back.
+        back.take(delivery(phone, mapOf("n1" to h3), "n1"), "new")
+        assertArrayEquals(h3, back.currentKek("new"))
+        assertEquals("h2", back.currentId("home"))
     }
 
     /** the server's side of a P-256 pairing: open the request with [key], answer with [payload] sealed for it. */

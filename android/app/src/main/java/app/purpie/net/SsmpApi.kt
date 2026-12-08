@@ -301,24 +301,28 @@ class SsmpApi(
         return PairResult(ring.deviceId, ring)
     }
 
-    /** Fetch the KEKs again (after a rotation, or for a message with an unknown key id). */
-    suspend fun refreshKeys() {
+    /**
+     * Fetch [profile]'s KEKs (its first use, after a rotation, or for a message with an unknown key id): from the
+     * profile at a server with keys per profile, else the server's one set.
+     */
+    suspend fun refreshKeys(profile: String) {
         val ring = keys()
-        ring.take(json.parseToJsonElement(call("GET", "/v1/keys")).jsonObject)
+        val path = if (ring.perProfile) "${p(profile)}/keys" else "/v1/keys"
+        ring.take(json.parseToJsonElement(call("GET", path)).jsonObject, profile)
         onKeysChanged()
     }
 
     /** The keyring, or an error when this client is not paired. */
     private fun keys(): Keyring = keyring ?: throw IllegalStateException("Not paired.")
 
-    /** A wire message (body sealed in "enc") as one with a plain "body"; unreadable ones say so. */
-    internal fun openMessage(m: JsonObject): JsonObject {
+    /** A wire message of [profile] (body sealed in "enc") as one with a plain "body"; unreadable ones say so. */
+    internal fun openMessage(profile: String, m: JsonObject): JsonObject {
         val conv = m["conversation_id"]!!.jsonPrimitive.content
         val id = m["id"]!!.jsonPrimitive.content
         val sender = m["sender"]!!.jsonPrimitive.content
         val type = m["type"]!!.jsonPrimitive.content
         return try {
-            val plain = SsmpCrypto.openEnvelope(m["enc"] as? JsonObject, keys()::kek) {
+            val plain = SsmpCrypto.openEnvelope(m["enc"] as? JsonObject, { keys().kek(it, profile) }) {
                 SsmpCrypto.msgAad(conv, id, sender, type, it)
             }
             JsonObject(m + ("body" to json.parseToJsonElement(String(plain))))
@@ -328,25 +332,25 @@ class SsmpApi(
         }
     }
 
-    /** A wire conversation (title sealed) as one with a plain title. */
-    internal fun openConversation(c: JsonObject): JsonObject {
+    /** A wire conversation of [profile] (title sealed) as one with a plain title. */
+    internal fun openConversation(profile: String, c: JsonObject): JsonObject {
         val id = c["id"]!!.jsonPrimitive.content
         val title = try {
-            String(SsmpCrypto.openEnvelope(c["title"] as? JsonObject, keys()::kek) { SsmpCrypto.titleAad(id, it) })
+            String(SsmpCrypto.openEnvelope(c["title"] as? JsonObject, { keys().kek(it, profile) }) { SsmpCrypto.titleAad(id, it) })
         } catch (e: CryptoException) {
             "🔒 Chat"
         }
         return JsonObject(c + ("title" to JsonPrimitive(title)))
     }
 
-    /** Open every message and conversation event of a sync answer. */
-    private fun openEvents(answer: JsonObject): JsonObject {
+    /** Open every message and conversation event of a sync answer of [profile]. */
+    private fun openEvents(profile: String, answer: JsonObject): JsonObject {
         val events = answer["events"]!!.jsonArray.map { e ->
             val o = e.jsonObject
             val data = o["data"]!!.jsonObject
             val opened: JsonElement = when (o["kind"]?.jsonPrimitive?.content) {
-                "message" -> openMessage(data)
-                "conversation" -> openConversation(data)
+                "message" -> openMessage(profile, data)
+                "conversation" -> openConversation(profile, data)
                 else -> data
             }
             JsonObject(o + ("data" to opened))
@@ -354,17 +358,33 @@ class SsmpApi(
         return JsonObject(answer + ("events" to JsonArray(events)))
     }
 
-    /** Whether a sync answer or message names a KEK this phone does not have. */
-    private fun unknownKey(element: JsonElement): Boolean = when (element) {
-        is JsonObject -> element["kek"]?.let { k -> k is JsonPrimitive && keys().kek(k.content) == null } == true ||
-            element.values.any { unknownKey(it) }
-        is JsonArray -> element.any { unknownKey(it) }
+    /** Whether a sync answer or message of [profile] names a KEK this phone does not have for that profile. */
+    private fun unknownKey(profile: String, element: JsonElement): Boolean = when (element) {
+        is JsonObject -> element["kek"]?.let { k -> k is JsonPrimitive && keys().kek(k.content, profile) == null } == true ||
+            element.values.any { unknownKey(profile, it) }
+        is JsonArray -> element.any { unknownKey(profile, it) }
         else -> false
     }
 
-    /** Fetch keys first if [element] uses one this phone lacks (after a rotation on the server). */
-    private suspend fun ensureKeys(element: JsonElement) {
-        if (unknownKey(element)) runCatching { refreshKeys() }
+    /**
+     * Whether a sync answer of [profile] says its keys changed: it names a current KEK ("kek") other than the one
+     * this phone has for that profile, or it carries a "keys" event.
+     */
+    private fun keysChanged(profile: String, element: JsonElement): Boolean {
+        val events = (element as? JsonObject)?.get("events") as? JsonArray ?: return false
+        val named = (element["kek"] as? JsonPrimitive)?.content
+        return (named != null && named != keys().currentId(profile)) ||
+            events.any { ((it as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "keys" }
+    }
+
+    /**
+     * Fetch [profile]'s keys first if they were never fetched (a server with keys per profile), [element] uses one
+     * this phone lacks, or it says the keys changed (after a rotation on the server).
+     */
+    private suspend fun ensureKeys(profile: String, element: JsonElement) {
+        if (!keys().hasKeys(profile) || unknownKey(profile, element) || keysChanged(profile, element)) {
+            runCatching { refreshKeys(profile) }
+        }
     }
 
     /** Profiles this agent serves right now. */
@@ -452,23 +472,27 @@ class SsmpApi(
         json.decodeFromString<CommandsOut>(call("GET", "${p(profile)}/commands")).commands
 
     /**
-     * Run [attempt], which seals with the current KEK and sends. The server refuses a KEK that is not its current one
-     * with "old_key" (it rotated since this phone fetched the keys): fetch them and run [attempt] once more.
+     * Run [attempt], which seals with [profile]'s current KEK and sends; the keys are fetched first when this phone
+     * has none for the profile yet (a server with keys per profile). The server refuses a KEK that is not its current
+     * one with "old_key" (it rotated since this phone fetched the keys): fetch them and run [attempt] once more.
      */
-    private suspend fun <T> withCurrentKey(attempt: suspend () -> T): T = try {
-        attempt()
-    } catch (e: ApiException) {
-        if (e.error != "old_key") throw e
-        refreshKeys()
-        attempt()
+    private suspend fun <T> withCurrentKey(profile: String, attempt: suspend () -> T): T {
+        if (!keys().hasKeys(profile)) refreshKeys(profile)
+        return try {
+            attempt()
+        } catch (e: ApiException) {
+            if (e.error != "old_key") throw e
+            refreshKeys(profile)
+            attempt()
+        }
     }
 
     /** Send one message, body sealed (safe to repeat with the same id); returns the stored message, opened. */
     private suspend fun sendSealed(profile: String, id: String, conversationId: String, type: String,
                                    plain: JsonObject): SendOut {
         val ring = keys()
-        val answer = withCurrentKey {
-            val env = SsmpCrypto.sealEnvelope(ring.current, ring.currentKek(), plain.toString().toByteArray()) {
+        val answer = withCurrentKey(profile) {
+            val env = SsmpCrypto.sealEnvelope(ring.currentId(profile), ring.currentKek(profile), plain.toString().toByteArray()) {
                 SsmpCrypto.msgAad(conversationId, id, "user", type, it)
             }
             val req = buildJsonObject {
@@ -476,8 +500,8 @@ class SsmpApi(
             }
             json.parseToJsonElement(call("POST", "${p(profile)}/messages", req.toString().toRequestBody(jsonType))).jsonObject
         }
-        ensureKeys(answer)
-        val opened = JsonObject(answer + ("message" to openMessage(answer["message"]!!.jsonObject)))
+        ensureKeys(profile, answer)
+        val opened = JsonObject(answer + ("message" to openMessage(profile, answer["message"]!!.jsonObject)))
         return json.decodeFromJsonElement(SendOut.serializer(), opened)
     }
 
@@ -497,15 +521,15 @@ class SsmpApi(
     suspend fun answerCard(profile: String, messageId: String, value: String): MessageOut {
         val answer = json.parseToJsonElement(call("POST", "${p(profile)}/cards/$messageId/answer",
             body(CardAnswerIn(value)))).jsonObject
-        ensureKeys(answer)
-        return json.decodeFromJsonElement(MessageOut.serializer(), openMessage(answer["message"]!!.jsonObject))
+        ensureKeys(profile, answer)
+        return json.decodeFromJsonElement(MessageOut.serializer(), openMessage(profile, answer["message"]!!.jsonObject))
     }
 
     /** Rename a conversation of one profile (the title is sealed). */
     suspend fun renameConversation(profile: String, conversationId: String, title: String) {
         val ring = keys()
-        withCurrentKey {
-            val env = SsmpCrypto.sealEnvelope(ring.current, ring.currentKek(), title.trim().toByteArray()) {
+        withCurrentKey(profile) {
+            val env = SsmpCrypto.sealEnvelope(ring.currentId(profile), ring.currentKek(profile), title.trim().toByteArray()) {
                 SsmpCrypto.titleAad(conversationId, it)
             }
             call("PATCH", "${p(profile)}/conversations/$conversationId",
@@ -519,16 +543,16 @@ class SsmpApi(
     }
 
     /** Events of one profile after [cursor], opened; waits up to [wait] seconds for new ones. */
-    suspend fun sync(profile: String, cursor: Long, wait: Int): SyncOut = openSync(syncRaw(profile, cursor, wait))
+    suspend fun sync(profile: String, cursor: Long, wait: Int): SyncOut = openSync(profile, syncRaw(profile, cursor, wait))
 
     /** A sync answer as the server sent it (bodies and titles still encrypted), for the local cache. */
     suspend fun syncRaw(profile: String, cursor: Long, wait: Int): JsonObject =
         json.parseToJsonElement(call("GET", "${p(profile)}/sync?cursor=$cursor&wait=$wait")).jsonObject
 
-    /** Open a raw sync answer (fetching new keys first if it names one this phone lacks). */
-    suspend fun openSync(answer: JsonObject): SyncOut {
-        ensureKeys(answer)
-        return json.decodeFromJsonElement(SyncOut.serializer(), openEvents(answer))
+    /** Open a raw sync answer of [profile] (fetching its keys first if it names one this phone lacks). */
+    suspend fun openSync(profile: String, answer: JsonObject): SyncOut {
+        ensureKeys(profile, answer)
+        return json.decodeFromJsonElement(SyncOut.serializer(), openEvents(profile, answer))
     }
 
     /** One page of conversations, newest activity first, as the server sent it: {conversations, more}. */
@@ -541,12 +565,12 @@ class SsmpApi(
         json.parseToJsonElement(call("GET", "${p(profile)}/conversations/$conversationId/messages?limit=$limit" +
             (if (before.isNotEmpty()) "&before=$before" else ""))).jsonObject
 
-    /** Wire conversations and messages (e.g. from the cache or a page) as sync events, opened for display. */
-    suspend fun openStored(conversations: List<JsonObject>, messages: List<JsonObject>): List<Event> {
+    /** Wire conversations and messages of [profile] (e.g. from the cache or a page) as sync events, opened for display. */
+    suspend fun openStored(profile: String, conversations: List<JsonObject>, messages: List<JsonObject>): List<Event> {
         val events = buildJsonArray {
             conversations.forEach { add(buildJsonObject { put("seq", 0); put("kind", "conversation"); put("data", it) }) }
             messages.forEach { add(buildJsonObject { put("seq", 0); put("kind", "message"); put("data", it) }) }
         }
-        return openSync(buildJsonObject { put("events", events); put("cursor", 0) }).events
+        return openSync(profile, buildJsonObject { put("events", events); put("cursor", 0) }).events
     }
 }

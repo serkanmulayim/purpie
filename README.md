@@ -16,7 +16,9 @@ your agent.
   an agent behind an HTTPS proxy such as Cloudflare Tunnel (Sealish's setup route 3), the app checks the proxy's
   certificate against public certificate authorities instead; the pairing code says which.
 - **QR pairing** from `sealwing pair` or `hermes sealish pair`, with the pairing passphrase when the agent has
-  one; one QR covers every profile of that agent.
+  one; one QR covers every profile of that agent. The encryption keys come with the pairing (Sealish: one set for
+  all profiles) or are fetched from each profile when it is first opened (Sealwing: a set per profile);
+  [the two kinds of server](docs/chapters/testing.md#5-automated-tests).
 - **Post-quantum cryptography (PQC)** on Android 17 or newer and iOS 26 or newer: ML-KEM-1024 and ML-DSA-87 next to
   P-256 for pairing, key delivery and signatures ([Sealish
   setup](https://github.com/serkanmulayim/sealish/blob/main/docs/chapters/setup.md#post-quantum)). Older systems

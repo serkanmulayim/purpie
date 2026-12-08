@@ -305,7 +305,7 @@ final class AppModel {
             let key = chatKey(serverId, profile)
             await loadSeen(serverId, profile)
             if let c = stored.cursor { cursors[key] = c }
-            if let events = try? await api.openStored(conversations: stored.conversations, messages: stored.messages) {
+            if let events = try? await api.openStored(profile: profile, conversations: stored.conversations, messages: stored.messages) {
                 updateChats(serverId, profile) { $0.apply(events) }
             }
             setBaselineOnce(serverId, profile)
@@ -338,7 +338,7 @@ final class AppModel {
             await io { [cache = self.cache] in cache.saveMessages(server: serverId, profile: profile, messages: list, limit: limit) }
         }
         await io { [cache = self.cache] in cache.saveCursor(server: serverId, profile: profile, cursor: latest) }
-        let events = try await api.openStored(conversations: conversations, messages: messages)
+        let events = try await api.openStored(profile: profile, conversations: conversations, messages: messages)
         updateChats(serverId, profile) { $0.apply(events) }
         await loadSeen(serverId, profile)
         setBaselineOnce(serverId, profile)
@@ -456,7 +456,7 @@ final class AppModel {
             let list = page["messages"]?.array ?? []
             let limit = cacheLimit
             await io { [cache = self.cache] in cache.saveMessages(server: serverId, profile: profile, messages: list, limit: limit) }
-            if let events = try? await api.openStored(conversations: [], messages: list.reversed()) {
+            if let events = try? await api.openStored(profile: profile, conversations: [], messages: list.reversed()) {
                 updateChats(serverId, profile) { $0.apply(events) }
             }
             if page["more"]?.bool != true || list.isEmpty { markOlderDone(serverId, profile, conversationId) }
@@ -1202,7 +1202,7 @@ final class AppModel {
                 let events = raw["events"]?.array ?? []
                 let limit = cacheLimit
                 await io { [cache = self.cache] in cache.saveEvents(server: serverId, profile: profile, events: events, cursor: rawCursor, limit: limit) }
-                let out = try await api.openSync(raw)
+                let out = try await api.openSync(profile: profile, raw)
                 if Task.isCancelled { return }
                 cursors[key] = out.cursor
                 more = out.more

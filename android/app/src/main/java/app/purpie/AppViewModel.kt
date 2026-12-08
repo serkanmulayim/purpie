@@ -345,7 +345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val key = chatKey(serverId, profile)
             loadSeen(serverId, profile)
             stored.cursor?.let { cursors[key] = it; app.purpie.data.AppState.cursors[key] = it }
-            runCatching { api.openStored(stored.conversations, stored.messages) }
+            runCatching { api.openStored(profile, stored.conversations, stored.messages) }
                 .onSuccess { events -> updateChats(serverId, profile) { it.apply(events) } }
             setBaselineOnce(serverId, profile)
         }
@@ -375,7 +375,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { cache.saveMessages(serverId, profile, JsonArray(list), limit) }
         }
         withContext(Dispatchers.IO) { cache.saveCursor(serverId, profile, latest) }
-        val events = api.openStored(conversations, messages)
+        val events = api.openStored(profile, conversations, messages)
         updateChats(serverId, profile) { it.apply(events) }
         loadSeen(serverId, profile)
         setBaselineOnce(serverId, profile)
@@ -474,7 +474,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val page = api.messagesPage(profile, conversationId, oldest)
                 val list = page["messages"]!!.jsonArray.map { it.jsonObject }
                 withContext(Dispatchers.IO) { cache.saveMessages(serverId, profile, JsonArray(list), _state.value.cacheLimit) }
-                val events = api.openStored(emptyList(), list.reversed())
+                val events = api.openStored(profile, emptyList(), list.reversed())
                 updateChats(serverId, profile) { it.apply(events) }
                 if (page["more"]?.jsonPrimitive?.booleanOrNull != true || list.isEmpty()) markOlderDone(serverId, profile, conversationId)
             } catch (e: CancellationException) {
@@ -1211,7 +1211,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     cache.saveEvents(serverId, profile, raw["events"]!!.jsonArray, rawCursor, _state.value.cacheLimit)
                 }
-                val out = api.openSync(raw)
+                val out = api.openSync(profile, raw)
                 cursors[key] = out.cursor
                 app.purpie.data.AppState.cursors[key] = out.cursor // the background notifier continues from here
                 more = out.more
