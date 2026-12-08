@@ -5,11 +5,12 @@
 
 <img src="shared/brand/logo.png" alt="Purpie logo" width="160">
 
-Purpie is a client app (Android, iOS, macOS) for chatting with your own agent. The agent is a server that speaks
-SSMP (the Sealwing Secure Messaging Protocol): Sealwing, or
+Purpie is a client app (Android, iOS, macOS) for chatting with your own agent. It speaks SSMP (the Sealwing Secure
+Messaging Protocol), and the agent is any server that speaks it too:
+[Sealwing](https://github.com/serkanmulayim/sealwing), or
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) with the
 [Sealish](https://github.com/serkanmulayim/sealish) plugin. There is no Purpie server: the app talks directly to
-your agent.
+your agent. SSMP is specified in Sealwing's documentation (`docs/protocol/`).
 
 - Messages, chat names and files are **encrypted between the app and the agent** (AES-256-GCM), in addition to
   HTTPS pinned to the agent's own certificate. The agent decrypts them and passes them to the model provider. For
