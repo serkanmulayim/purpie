@@ -6,7 +6,7 @@
 <img src="shared/brand/logo.png" alt="Purpie logo" width="160">
 
 Purpie is a client app (Android, iOS, macOS) for chatting with your own agent. The agent is a server that speaks
-SSMP (the Sealwing secure messaging protocol): Sealwing, or
+SSMP (the Sealwing Secure Messaging Protocol): Sealwing, or
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) with the
 [Sealish](https://github.com/serkanmulayim/sealish) plugin. There is no Purpie server: the app talks directly to
 your agent.
@@ -50,8 +50,6 @@ your agent.
   opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
   is on, the list of recent apps shows no content, Android blocks screenshots, and notifications show only the
   profile's name and "New message" or "The agent is waiting for your answer" (no message text, no chat name).
-
-**Status:** early development.
 
 ## Get started
 

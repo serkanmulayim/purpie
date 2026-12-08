@@ -10,7 +10,7 @@
 - [6. iPhone and iPad](#6-iphone-and-ipad)
 - [7. Post-quantum pairing](#7-post-quantum-pairing)
 
-Purpie pairs with an agent: a server that speaks SSMP (the Sealwing secure messaging protocol). It must be set up
+Purpie pairs with an agent: a server that speaks SSMP (the Sealwing Secure Messaging Protocol). It must be set up
 first: Hermes with the Sealish plugin
 ([Sealish setup](https://github.com/serkanmulayim/sealish/blob/main/docs/chapters/setup.md)), or Sealwing
 (`sealwing setup`, `sealwing run`, `sealwing pair`). The steps below use Hermes with Sealish; with Sealwing, use its
