@@ -125,7 +125,8 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         Section("2 · Name in this app (optional)")
         OutlinedTextField(name, { name = it }, label = { Text("e.g. Home (default: the address)") },
-            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), // no spell checking
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         Section("3 · Passphrase (only if your agent has one)")
         OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Pairing passphrase") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
@@ -159,6 +160,8 @@ fun AddServerScreen(state: UiState, repairId: String?, vm: AppViewModel) {
             "example your agent's Tailscale name). Fill it in only when the code has none, or when this phone reaches " +
             "the agent at another address, such as 127.0.0.1 through an SSH tunnel.")
         OutlinedTextField(pairing, { pairing = it.trim() }, label = { Text("Pairing text (ssmp1.…)") },
+            // The pairing text holds the one-time code: it is not offered to a spell checker.
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         if (pairing.isNotBlank()) {
             Note(parsed.fold(

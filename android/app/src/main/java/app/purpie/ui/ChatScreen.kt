@@ -507,9 +507,12 @@ private fun Composer(field: androidx.compose.ui.text.input.TextFieldValue, attac
                             value = field, onValueChange = onInput,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                            // The on-screen keyboard starts a message and every sentence with a capital letter.
+                            // The on-screen keyboard starts a message and every sentence with a capital letter. It is
+                            // asked for nothing else: no corrections and no suggestions, which would hand what is
+                            // typed to the keyboard's or the system's spell checker.
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                                autoCorrectEnabled = false),
                             modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = 12.dp, end = 4.dp)
                                 .heightIn(min = 24.dp, max = 160.dp),
                             decorationBox = { inner ->

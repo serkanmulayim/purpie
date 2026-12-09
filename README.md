@@ -47,6 +47,8 @@ your agent. SSMP is specified in Sealwing's documentation (`docs/protocol/`).
   every call and receive the encryption keys. Android has no ML-KEM in its key store, so that key is a software key
   saved encrypted by a Keystore key; Settings, under the agent, says where each key is. On iOS 26
   the saved encryption keys open only with a secret that the Secure Enclave computes.
+- **No spell checking in the app:** its text fields ask the keyboard for no corrections and no suggestions; the
+  message box only starts sentences with a capital letter. The keyboard app itself still sees what is typed.
 - **App lock** (optional, Settings → App lock): fingerprint, face or the device's own screen lock when Purpie
   opens, and again after it was off the screen for a time you choose (immediately, 1, 5 or 30 minutes). While it
   is on, the list of recent apps shows no content, Android blocks screenshots, and notifications show only the

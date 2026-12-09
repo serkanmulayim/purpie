@@ -83,7 +83,7 @@ struct ProfileDialogs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("Rename profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Name, e.g. Work", text: $newName)
+                TextField("Name, e.g. Work", text: $newName).autocorrectionDisabled() // no spell checking of what is typed
                 Button("Save") {
                     if let p = renaming { model.renameProfile(serverId, p.id, String(newName.prefix(40))) }
                     renaming = nil
@@ -236,7 +236,7 @@ struct ConversationsScreen: View {
         VStack(spacing: 0) {
             if sidebar {
                 HStack(spacing: 8) {
-                    TextField("Search chats", text: $search).textFieldStyle(.roundedBorder).accessibilityIdentifier("searchChats")
+                    TextField("Search chats", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled().accessibilityIdentifier("searchChats")
                     Button { model.newConversation(serverId, profile) } label: {
                         Image(systemName: "square.and.pencil").font(.title3).frame(width: 36, height: 36)
                     }
@@ -280,7 +280,7 @@ struct ConversationsScreen: View {
             }
         }
         .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name, e.g. Home", text: $newName)
+            TextField("Name, e.g. Home", text: $newName).autocorrectionDisabled() // no spell checking of what is typed
             Button("Save") {
                 if let conv = renaming { model.renameConversation(serverId, profile, conv.id, String(newName.prefix(60))) }
                 renaming = nil

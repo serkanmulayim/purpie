@@ -125,6 +125,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.OutlinedTextField(name, { name = it.take(40) }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false), // no spell checking of what is typed
                         label = { Text("Name, e.g. Work") })
                     Text("Saved on the agent's machine: every paired device shows the new name within a minute.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -291,6 +292,7 @@ fun ConversationsScreen(state: UiState, serverId: String, profile: String, vm: A
             title = { Text("Rename chat") },
             text = {
                 androidx.compose.material3.OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false), // no spell checking of what is typed
                     label = { Text("Name, e.g. Home") })
             },
             confirmButton = {

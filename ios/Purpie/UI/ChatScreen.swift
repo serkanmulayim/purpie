@@ -258,6 +258,9 @@ struct ChatScreen: View {
                     .accessibilityLabel(emojiOpen ? "Keyboard" : "Emoji").accessibilityIdentifier("emoji")
                     TextField(attached != nil ? "Add a message (optional)" : "Message", text: $input, axis: .vertical)
                         .lineLimit(1...7).focused($focused).foregroundStyle(c.text)
+                        // A capital letter starts a message and every sentence; nothing else is asked of the system:
+                        // no corrections, and with them no spell checking of what is typed.
+                        .textInputAutocapitalization(.sentences).autocorrectionDisabled()
                         .padding(.vertical, 13).padding(.trailing, 14)
                         .accessibilityIdentifier("message")
                         // The Mac app, like desktop chat apps: Return sends, Shift+Return starts a new line. The text
