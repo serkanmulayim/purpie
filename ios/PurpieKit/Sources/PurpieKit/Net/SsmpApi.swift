@@ -77,16 +77,17 @@ public final class SsmpApi: Sendable {
     private let keyring: Keyring? // this device's keys; nil before pairing (calls are then unsigned)
     private let onKeysChanged: @Sendable () -> Void // persist the keyring after a rotation
     private let http: Transport // network (pinned URLSession, or a fake in tests)
-    private let token: String? // before pairing, when the server has a passphrase: the token derived from it
+    // Before pairing, when the server has a passphrase: the passphrase key. Each unsigned call gets its own token.
+    private let tokenKey: Data?
 
     /// A client for [baseUrl].
     public init(_ baseUrl: String, keyring: Keyring? = nil, onKeysChanged: @escaping @Sendable () -> Void = {},
-                http: Transport, token: String? = nil) {
+                http: Transport, tokenKey: Data? = nil) {
         self.baseUrl = baseUrl
         self.keyring = keyring
         self.onKeysChanged = onKeysChanged
         self.http = http
-        self.token = token
+        self.tokenKey = tokenKey
     }
 
     /// Body text of an error response as a readable sentence.
@@ -144,10 +145,16 @@ public final class SsmpApi: Sendable {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         let nonce = SsmpCrypto.newNonce()
-        if ring == nil, let token { req.setValue(token, forHTTPHeaderField: "X-SSMP-Token") }
+        let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
+        let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
+        if ring == nil, let tokenKey {
+            // A token for this call only: someone who reads it on the path cannot use it for another one.
+            req.setValue(time, forHTTPHeaderField: "X-SSMP-Time")
+            req.setValue(nonce, forHTTPHeaderField: "X-SSMP-Nonce")
+            req.setValue(SsmpCrypto.requestToken(tokenKey, method, target, time, nonce, bytes),
+                         forHTTPHeaderField: "X-SSMP-Token")
+        }
         if let ring {
-            let time = String(Int64(Date().timeIntervalSince1970) + (await ClockOffsets.shared.get(baseUrl)))
-            let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "") // as on the wire
             // A post-quantum pairing signs the ssmp/v2 string with both keys; the server refuses one signature alone.
             let text = ring.pq ? SsmpCrypto.pqRequestString(method, target, time, nonce, bytes)
                 : SsmpCrypto.requestString(method, target, time, nonce, bytes)

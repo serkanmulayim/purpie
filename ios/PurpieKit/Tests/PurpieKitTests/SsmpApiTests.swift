@@ -387,14 +387,28 @@ struct SsmpApiTests {
         #expect(!SsmpApi(base, http: server).revoked(revoked)) // not paired: nothing to revoke
     }
 
-    /// Before pairing, health and pair carry the passphrase token; a paired app signs health, accepts only a signed
-    /// answer to it, and never sends the token.
+    /// Before pairing, health and pair carry a passphrase token of their own (time, nonce and body in it); a paired
+    /// app signs health, accepts only a signed answer to it, and never sends the token.
     @Test func tokenBeforePairingSignedHealthAfter() async throws {
         let server = FakeServer()
-        let fresh = SsmpApi("https://other.test:8790", http: server, token: "tok")
+        let psk = Data(repeating: 9, count: 32)
+        let fresh = SsmpApi("https://other.test:8790", http: server, tokenKey: psk)
         _ = try await fresh.health()
         let paired = try await fresh.pair(server.pairingText(), deviceName: "iPad", device: SoftwareDeviceKeys())
-        #expect(server.seen.map { $0.value(forHTTPHeaderField: "X-SSMP-Token") } == ["tok", "tok"])
+        for (request, target) in zip(server.seen.prefix(2), ["/v1/health", "/v1/pair"]) {
+            let h = { (k: String) in request.value(forHTTPHeaderField: k) ?? "" }
+            #expect(!h("X-SSMP-Time").isEmpty && !h("X-SSMP-Nonce").isEmpty)
+            #expect(h("X-SSMP-Token") == SsmpCrypto.requestToken(psk, request.httpMethod!, target, h("X-SSMP-Time"),
+                                                                 h("X-SSMP-Nonce"), request.httpBody ?? Data()))
+            #expect(h("X-SSMP-Mac").isEmpty && h("X-SSMP-Device").isEmpty)
+        }
+        // Each call has its own nonce, so no token is sent twice.
+        let tokens = server.seen.prefix(2).map { $0.value(forHTTPHeaderField: "X-SSMP-Token") }
+        #expect(tokens[0] != tokens[1])
+        // Without a passphrase no token header is sent.
+        _ = try await SsmpApi("https://other.test:8790", http: server).health()
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-SSMP-Token") == nil)
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-SSMP-Nonce") == nil)
         #expect(server.seen[0].value(forHTTPHeaderField: "X-SSMP-Signature") == nil)
         let api = SsmpApi("https://other.test:8790", keyring: paired.keyring, http: server)
         #expect(try await api.health().1 == .ok)

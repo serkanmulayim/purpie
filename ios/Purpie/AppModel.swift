@@ -673,13 +673,13 @@ final class AppModel {
                 return
             }
             connectionTest = "Testing…"
-            let token = await salt.asyncMap { s in await Task.detached { SsmpCrypto.apiToken(SsmpCrypto.passphraseKey(passphrase, salt: s)) }.value }
+            let tokenKey = await salt.asyncMap { s in await Task.detached { SsmpCrypto.passphraseKey(passphrase, salt: s) }.value }
             switch Address.url(host, port) {
             case let .success(clean):
                 let session = PinnedSession(pin: pin, proxy: proxy)
                 defer { session.close() }
                 do {
-                    let (ms, compat) = try await SsmpApi(clean, http: session, token: token).health()
+                    let (ms, compat) = try await SsmpApi(clean, http: session, tokenKey: tokenKey).health()
                     connectionTest = "✓ Agent reachable (\(ms) ms)" + (compat.notice.map { "\n⚠ \($0)" } ?? "")
                 } catch {
                     connectionTest = "✗ \(message(error))"
@@ -722,14 +722,14 @@ final class AppModel {
             // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
             let session = PinnedSession(pin: pairing.tlsPin, proxy: pairing.proxy)
             defer { session.close() }
-            let token = pairing.salt != nil ? SsmpCrypto.apiToken(psk) : nil // lets this device in before pairing
-            _ = try await SsmpApi(clean, http: session, token: token).health()
+            let tokenKey = pairing.salt != nil ? psk : nil // lets this device in before pairing
+            _ = try await SsmpApi(clean, http: session, tokenKey: tokenKey).health()
             // Post-quantum when the server offers it (a fingerprint in the QR) and this system has the algorithms.
             let postQuantum = pairing.pqFingerprint != nil && Self.pqSupported
             let device = try EnclaveDeviceKeys.create("purpie-" + UUID().uuidString, postQuantum: postQuantum) // new hardware-held keys
             let paired: PairResult
             do {
-                paired = try await SsmpApi(clean, http: session, token: token).pair(
+                paired = try await SsmpApi(clean, http: session, tokenKey: tokenKey).pair(
                     pairing, deviceName: UIDevice.current.model, device: device, psk: psk, caps: Self.capabilities)
             } catch {
                 device.delete()

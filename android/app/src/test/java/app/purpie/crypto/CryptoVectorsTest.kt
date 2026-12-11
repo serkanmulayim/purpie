@@ -159,7 +159,15 @@ class CryptoVectorsTest {
         assertEquals(SsmpCrypto.PASSPHRASE_ITERATIONS, pp["iterations"]!!.jsonPrimitive.content.toInt())
         val psk = SsmpCrypto.passphraseKey(pp.s("passphrase"), text.salt!!)
         assertArrayEquals(hex(pp.s("key")), psk)
-        assertEquals(pp.s("api_token"), SsmpCrypto.apiToken(psk))
+        // The token of one unsigned call: an HMAC under the token key over a string with the time and the nonce.
+        assertArrayEquals(hex(pp.s("token_key")), SsmpCrypto.tokenKey(psk))
+        val t = pp["token_request"]!!.jsonObject
+        assertEquals(t.s("string"), SsmpCrypto.openString(t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), ByteArray(0)))
+        val token = SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), ByteArray(0))
+        assertEquals(t.s("token"), token)
+        assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), "1001", t.s("nonce"), ByteArray(0)))
+        assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), "/v1/health", t.s("time"), t.s("nonce"), ByteArray(0)))
+        assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), "{}".toByteArray()))
         assertArrayEquals(psk, SsmpCrypto.passphraseKey(pp.s("normalized"), text.salt!!))
         val es = hex(p.s("es"))
         val ee = hex(p.s("ee"))

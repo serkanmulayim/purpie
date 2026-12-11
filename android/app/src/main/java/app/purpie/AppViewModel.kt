@@ -710,10 +710,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _state.update { it.copy(connectionTest = "Testing…") }
-            val token = salt?.let { withContext(Dispatchers.Default) { SsmpCrypto.apiToken(SsmpCrypto.passphraseKey(passphrase, it)) } }
+            val tokenKey = salt?.let { withContext(Dispatchers.Default) { SsmpCrypto.passphraseKey(passphrase, it) } }
             val text = Address.url(host, port).fold(
                 onSuccess = { clean ->
-                    runCatching { SsmpApi(clean, null, http = SsmpApi.client(pin, proxy), token = token).health() }.fold(
+                    runCatching { SsmpApi(clean, null, http = SsmpApi.client(pin, proxy), tokenKey = tokenKey).health() }.fold(
                         onSuccess = { (ms, compat) -> "✓ Agent reachable ($ms ms)" +
                             (compat.notice?.let { "\n⚠ $it" } ?: "") },
                         onFailure = { e -> "✗ ${e.message ?: e.javaClass.simpleName}" })
@@ -741,13 +741,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ).getOrThrow()
         // Trust only the certificate named in the QR; through a proxy (flagged in the QR) a publicly signed one.
         val client = SsmpApi.client(pairing.tlsPin, pairing.proxy)
-        val token = pairing.salt?.let { SsmpCrypto.apiToken(psk) } // lets this phone through before it is paired
-        SsmpApi(clean, http = client, token = token).health()
+        val tokenKey = pairing.salt?.let { psk } // lets this phone through before it is paired
+        SsmpApi(clean, http = client, tokenKey = tokenKey).health()
         // Post-quantum when the server offers it (a fingerprint in the QR) and this phone runs Android 17 or newer.
         val postQuantum = pairing.pqFingerprint != null && TestHooks.sdkInt() >= SsmpCrypto.PQ_MIN_SDK
         val device = KeystoreDeviceKeys.create("purpie-" + UUID.randomUUID(), postQuantum) // new hardware-held keys
         val paired = try {
-            SsmpApi(clean, http = client, token = token).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
+            SsmpApi(clean, http = client, tokenKey = tokenKey).pair(pairing, Build.MODEL ?: "Android phone", device, psk,
                 SsmpCrypto.capabilities(TestHooks.sdkInt()))
         } catch (e: Exception) {
             device.delete()

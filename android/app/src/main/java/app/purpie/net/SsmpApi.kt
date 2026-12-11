@@ -104,7 +104,8 @@ class SsmpApi(
     private val keyring: Keyring? = null, // this phone's keys; null before pairing (calls are then unsigned)
     private val onKeysChanged: () -> Unit = {}, // persist the keyring after a rotation
     private val http: OkHttpClient = shared, // HTTP client (tests pass their own)
-    private val token: String? = null, // before pairing, when the server has a passphrase: the token derived from it
+    // Before pairing, when the server has a passphrase: the passphrase key. Each unsigned call gets its own token from it.
+    private val tokenKey: ByteArray? = null,
 ) {
     @Volatile
     var notifications = false // this agent has notifications through ntfy on (from the last profile list)
@@ -203,10 +204,14 @@ class SsmpApi(
         val url = (baseUrl + path).toHttpUrl()
         val builder = Request.Builder().url(url).method(method, body).header("X-SSMP-Protocol", PROTOCOL.toString())
         val nonce = SsmpCrypto.newNonce()
-        if (ring == null && token != null) builder.header("X-SSMP-Token", token)
+        val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
+        val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
+        if (ring == null && tokenKey != null) {
+            // A token for this call only: someone who reads it on the path cannot use it for another one.
+            builder.header("X-SSMP-Time", time).header("X-SSMP-Nonce", nonce)
+                .header("X-SSMP-Token", SsmpCrypto.requestToken(tokenKey, method, target, time, nonce, bytes))
+        }
         if (ring != null) {
-            val time = (System.currentTimeMillis() / 1000 + (clockOffsets[baseUrl] ?: 0L)).toString()
-            val target = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "") // as sent on the wire
             // A post-quantum pairing signs the ssmp/v2 string with both keys; the server refuses one signature alone.
             val text = if (ring.pq) SsmpCrypto.pqRequestString(method, target, time, nonce, bytes)
                 else SsmpCrypto.requestString(method, target, time, nonce, bytes)

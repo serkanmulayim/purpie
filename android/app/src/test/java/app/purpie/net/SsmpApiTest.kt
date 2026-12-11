@@ -458,11 +458,24 @@ class SsmpApiTest {
     fun tokenBeforePairingSignedHealthAfter() = runTest {
         serve()
         val text = SsmpCrypto.PairingText("", "ABCD-EFGH", SsmpCrypto.publicBytes(static.public), ByteArray(32))
-        val fresh = SsmpApi(base(), null, token = "tok")
+        val psk = ByteArray(32) { 9 }
+        val fresh = SsmpApi(base(), null, tokenKey = psk)
         fresh.health()
         val paired = fresh.pair(text, "Pixel", SoftwareDeviceKeys())
-        assertEquals(listOf("tok", "tok"), seen.map { it.headers["X-SSMP-Token"] })
+        // Each unsigned call carries its own token: the HMAC over that call with its time and nonce.
+        for (request in seen) {
+            val h = request.headers
+            val body = request.body?.toByteArray() ?: ByteArray(0)
+            assertEquals(SsmpCrypto.requestToken(psk, request.method, request.url.encodedPath, h["X-SSMP-Time"]!!,
+                h["X-SSMP-Nonce"]!!, body), h["X-SSMP-Token"])
+        }
+        assertTrue(seen[0].headers["X-SSMP-Token"] != seen[1].headers["X-SSMP-Token"])
+        assertTrue(seen[0].headers["X-SSMP-Nonce"] != seen[1].headers["X-SSMP-Nonce"])
         assertEquals(null, seen[0].headers["X-SSMP-Signature"])
+        assertEquals(null, seen[0].headers["X-SSMP-Mac"])
+        // Without a passphrase key no token headers are sent.
+        SsmpApi(base(), null).health()
+        assertEquals(listOf(null, null, null), listOf("X-SSMP-Token", "X-SSMP-Time", "X-SSMP-Nonce").map { seen.last().headers[it] })
         val api = SsmpApi(base(), paired.keyring)
         assertEquals(Compat.OK, api.health().second)
         assertEquals("d1", seen.last().headers["X-SSMP-Device"])

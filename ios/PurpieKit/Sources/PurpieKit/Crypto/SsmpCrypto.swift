@@ -295,8 +295,22 @@ public enum SsmpCrypto {
         "\(v)|pair|resp|\(appEpk)|\(serverEpk)"
     }
 
-    /// The token sent with unsigned calls when the server has a passphrase (X-SSMP-Token); it does not reveal it.
-    public static func apiToken(_ psk: Data) -> String { b64e(hkdf(psk, info: "api-token")) }
+    /// Key of the token of unsigned calls when the server has a passphrase; a token does not reveal the passphrase.
+    public static func tokenKey(_ psk: Data) -> Data { hkdf(psk, info: "api-token") }
+
+    /// What the token of one unsigned call covers (the same in both modes); [path] is the path and query as sent.
+    public static func openString(_ method: String, _ path: String, _ time: String, _ nonce: String,
+                                  _ body: Data) -> String {
+        "\(pqV)|open|\(method.uppercased())|\(path)|\(time)|\(nonce)|\(pqBodyHash(body))"
+    }
+
+    /// The token of one unsigned call (X-SSMP-Token): HMAC-SHA384 under the token key. The time and the nonce are
+    /// in it, so a token that was read on the path passes no other call.
+    public static func requestToken(_ psk: Data, _ method: String, _ path: String, _ time: String, _ nonce: String,
+                                    _ body: Data) -> String {
+        let text = Data(openString(method, path, time, nonce, body).utf8)
+        return b64e(Data(HMAC<SHA384>.authenticationCode(for: text, using: SymmetricKey(data: tokenKey(psk)))))
+    }
 
     /// Key of the pairing request (only the server's static key can derive it too); [psk]: passphrase key or empty.
     public static func pairReqKey(_ es: Data, _ psk: Data = Data()) -> Data { hkdf(es + psk, info: "pair-req") }

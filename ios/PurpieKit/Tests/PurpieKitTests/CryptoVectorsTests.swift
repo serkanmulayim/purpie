@@ -142,7 +142,13 @@ struct CryptoVectorsTests {
         #expect(SsmpCrypto.passphraseIterations == Int(pp.s("iterations")))
         let psk = SsmpCrypto.passphraseKey(pp.s("passphrase"), salt: text.salt!)
         #expect(psk == hex(pp.s("key")))
-        #expect(SsmpCrypto.apiToken(psk) == pp.s("api_token"))
+        #expect(SsmpCrypto.tokenKey(psk) == hex(pp.s("token_key")))
+        let t = pp["token_request"]!
+        let tokenBody = Data(t.s("body").utf8)
+        #expect(SsmpCrypto.openString(t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), tokenBody) == t.s("string"))
+        #expect(SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), tokenBody) == t.s("token"))
+        // Any other time, nonce, path or body gives another token.
+        #expect(SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), t.s("time"), "other", tokenBody) != t.s("token"))
         #expect(SsmpCrypto.passphraseKey(pp.s("normalized"), salt: text.salt!) == psk)
         let es = hex(p.s("es"))
         let ee = hex(p.s("ee"))

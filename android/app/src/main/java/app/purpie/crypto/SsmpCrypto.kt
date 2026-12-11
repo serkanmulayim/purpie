@@ -323,8 +323,26 @@ object SsmpCrypto {
     /** AAD of the pairing response. */
     fun pairRespAad(appEpk: String, serverEpk: String) = "$V|pair|resp|$appEpk|$serverEpk"
 
-    /** The token sent with unsigned calls when the server has a passphrase (X-SSMP-Token); it does not reveal the passphrase. */
-    fun apiToken(psk: ByteArray): String = b64e(hkdf(psk, "api-token"))
+    /** Key of the token of unsigned calls when the server has a passphrase; a token does not reveal the passphrase. */
+    fun tokenKey(psk: ByteArray): ByteArray = hkdf(psk, "api-token")
+
+    /** What the token of one unsigned call covers (the same in both modes); [path] is the path and query as sent. */
+    fun openString(method: String, path: String, time: String, nonce: String, body: ByteArray) =
+        "$PQ_V|open|${method.uppercase()}|$path|$time|$nonce|${pqBodyHash(body)}"
+
+    /**
+     * The token of one unsigned call (X-SSMP-Token): HMAC-SHA384 under the token key. The time and the nonce are in
+     * it, so a token that was read on the path passes no other call.
+     */
+    fun requestToken(psk: ByteArray, method: String, path: String, time: String, nonce: String, body: ByteArray): String =
+        b64e(hmac("HmacSHA384", tokenKey(psk), openString(method, path, time, nonce, body)))
+
+    /** HMAC of [text] under [key]. */
+    private fun hmac(algorithm: String, key: ByteArray, text: String): ByteArray {
+        val mac = Mac.getInstance(algorithm)
+        mac.init(SecretKeySpec(key, algorithm))
+        return mac.doFinal(text.toByteArray())
+    }
 
     /** Key of the pairing request (only the server's static key can derive it too); [psk]: the passphrase key or empty. */
     fun pairReqKey(es: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + psk, "pair-req")

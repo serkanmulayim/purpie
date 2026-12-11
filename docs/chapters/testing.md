@@ -119,7 +119,7 @@ of the app" starts the app's screen and logic again in the same process. The cam
 checked on a real phone.
 
 The unit tests cover the crypto against Sealish's shared test vectors (`shared/test-vectors/ssmp-vectors.json`) in both
-[pairing modes](#7-post-quantum-pairing), signed requests and responses, certificate pinning, the certificate check of the HTTPS proxy route, addresses, sync
+[pairing modes](#7-post-quantum-pairing), signed requests and responses, the passphrase token of one request, certificate pinning, the certificate check of the HTTPS proxy route, addresses, sync
 and statistics. No automated test pairs through a real HTTPS proxy: that needs a public host name (e.g. a
 Cloudflare Tunnel) and is checked by hand. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
 texts); Sealish and both apps run that same list. Key delivery, key rotation, pairing again and saving the keys are
