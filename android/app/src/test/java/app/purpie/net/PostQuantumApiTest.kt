@@ -41,6 +41,7 @@ class PostQuantumApiTest {
     private val keks = linkedMapOf("k1" to SsmpCrypto.newKey()) // its KEKs
     private val seen = mutableListOf<RecordedRequest>() // requests, in order
     private var device: JsonObject? = null // the paired device's public keys, from the pairing box
+    private var requestKey = ByteArray(0) // the paired device's request key: the key of the MAC of calls and answers
     private var servedKem: ByteArray? = null // when set: /v1/pq-keys serves this ML-KEM key (someone on the path)
     private var dropSignature: String? = null // when set: answers leave out this signature header
     private var answerCaps: List<String>? = null // when set: the pairing answer is bound to this list instead of the one sent
@@ -125,12 +126,14 @@ class PostQuantumApiTest {
         val ee = SsmpCrypto.ecdh(eph.private, app)
         val payload = JsonObject(wrappedKeys(ps != null) + buildJsonObject { put("device_id", "d1") })
         if (ps == null) {
+            requestKey = SsmpCrypto.requestKey(es, ee)
             val box = SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, ee), payload.toString().toByteArray(),
                 SsmpCrypto.pairRespAad(epk, serverEpk))
             return ok(buildJsonObject { put("epk", serverEpk); put("box", SsmpCrypto.b64e(box)) }.toString())
         }
         val (pe, serverCt) = PostQuantum.encapsulate(SsmpCrypto.b64d(kemEpk))
         val serverKemCt = SsmpCrypto.b64e(serverCt)
+        requestKey = SsmpCrypto.pqRequestKey(es, ee, ps, pe)
         val box = SsmpCrypto.seal(SsmpCrypto.pqPairRespKey(es, ee, ps, pe), payload.toString().toByteArray(),
             SsmpCrypto.pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, answerCaps ?: caps))
         return ok(buildJsonObject {
@@ -151,6 +154,8 @@ class PostQuantumApiTest {
         val ecdsaOk = SsmpCrypto.ecdsaOk(SsmpCrypto.b64d(d["sign_key"]!!.jsonPrimitive.content), text, h["X-SSMP-Signature"] ?: "")
         val dsaOk = !pq || PostQuantum.dsaOk(SsmpCrypto.b64d(d["dsa_key"]!!.jsonPrimitive.content), text.toByteArray(),
             SsmpCrypto.b64d(h["X-SSMP-Signature-PQ"] ?: ""))
+        // The MAC of a post-quantum device is HMAC-SHA384 over the ssmp/v2 string; without it nothing is signed.
+        if (!SsmpCrypto.macOk(requestKey, text, h["X-SSMP-Mac"] ?: "", pq)) return error(401, "bad_mac")
         val (code, answer) = when {
             !ecdsaOk || !dsaOk -> 401 to """{"error":{"code":"bad_signature","message":"x"}}"""
             request.url.encodedPath == "/v1/health" ->
@@ -168,6 +173,7 @@ class PostQuantumApiTest {
         if (pq && dropSignature != "X-SSMP-Signature-PQ") {
             builder.addHeader("X-SSMP-Signature-PQ", SsmpCrypto.b64e(PostQuantum.dsaSign(dsaSeed, out.toByteArray())))
         }
+        if (dropSignature != "X-SSMP-Mac") builder.addHeader("X-SSMP-Mac", SsmpCrypto.mac(requestKey, out, pq))
         return builder.build()
     }
 
@@ -267,10 +273,11 @@ class PostQuantumApiTest {
     fun answersNeedBothSignatures() = runTest {
         val paired = SsmpApi(base(), null).pair(pairing(), "Pixel", SoftwareDeviceKeys.postQuantum(), caps = SsmpCrypto.PQ_CAPS)
         val api = SsmpApi(base(), paired.keyring)
-        for (header in listOf("X-SSMP-Signature-PQ", "X-SSMP-Signature")) {
+        for (header in listOf("X-SSMP-Signature-PQ", "X-SSMP-Signature", "X-SSMP-Mac")) {
             dropSignature = header
             val refused = assertThrows(java.io.IOException::class.java) { runBlocking { api.profiles() } }
-            assertTrue(refused.message!!.contains("both signatures"))
+            // Both signatures valid but no MAC is refused too: the MAC is HMAC-SHA384 under the request key.
+            assertTrue(refused.message!!.contains(if (header == "X-SSMP-Mac") "MAC" else "both signatures"))
             // Health too: a post-quantum pairing never accepts an unsigned health answer.
             assertThrows(java.io.IOException::class.java) { runBlocking { api.health() } }
         }

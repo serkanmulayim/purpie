@@ -12,6 +12,7 @@ final class FakeProfileKeysServer: Transport, @unchecked Sendable {
     var profiles: [String: [(String, Data)]] = ["home": [("h1", SsmpCrypto.newKey())], "work": [("w1", SsmpCrypto.newKey())]]
     var agreePublic = Data() // the device's key-agreement key, from pairing
     var signPublic = Data() // the device's signing key, from pairing
+    var requestKey = Data() // the device's request key, from pairing
     var seen: [URLRequest] = [] // requests, in order
     var foreignIn: String? // this profile's sync delivers a message sealed with profile home's key
     var keysEventIn: String? // this profile's sync carries a "keys" event and names no current KEK
@@ -40,7 +41,9 @@ final class FakeProfileKeysServer: Transport, @unchecked Sendable {
         signPublic = try SsmpCrypto.b64d(inner.s("sign_key"))
         let eph = P256.KeyAgreement.PrivateKey()
         let serverEpk = SsmpCrypto.b64e(eph.publicKey.x963Representation)
-        let box = try SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, try SsmpCrypto.ecdh(eph, app)),
+        let ee = try SsmpCrypto.ecdh(eph, app)
+        requestKey = SsmpCrypto.requestKey(es, ee)
+        let box = try SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, ee),
                                        Data(#"{"device_id":"d1"}"#.utf8), aad: SsmpCrypto.pairRespAad(epk, serverEpk))
         return (200, [:], obj(("epk", .string(serverEpk)), ("box", .string(SsmpCrypto.b64e(box)))).data)
     }
@@ -86,6 +89,13 @@ final class FakeProfileKeysServer: Transport, @unchecked Sendable {
         let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "")
         let body = request.httpBody ?? Data()
         let text = SsmpCrypto.requestString(request.httpMethod!, target, h("X-SSMP-Time"), h("X-SSMP-Nonce"), body)
+        // As the server: the MAC under the request key from pairing is checked before the signature.
+        if h("X-SSMP-Mac").isEmpty {
+            return (401, [:], Data(#"{"error":{"code":"mac_required","message":"x"}}"#.utf8))
+        }
+        if !SsmpCrypto.macOk(requestKey, text, h("X-SSMP-Mac"), pq: false) {
+            return (401, [:], Data(#"{"error":{"code":"bad_mac","message":"x"}}"#.utf8))
+        }
         if h("X-SSMP-Device") != "d1" || !SsmpCrypto.ecdsaOk(signPublic, text, h("X-SSMP-Signature")) {
             return (401, [:], Data(#"{"error":{"code":"bad_signature","message":"x"}}"#.utf8))
         }
@@ -117,7 +127,8 @@ final class FakeProfileKeysServer: Transport, @unchecked Sendable {
         let signer = try P256.Signing.PrivateKey(rawRepresentation: staticKey.rawRepresentation)
         let resp = SsmpCrypto.responseString(h("X-SSMP-Nonce"), code, Data(answer.utf8))
         let signature = SsmpCrypto.b64e(try signer.signature(for: Data(resp.utf8)).derRepresentation)
-        return (code, ["X-SSMP-Signature": signature], Data(answer.utf8))
+        return (code, ["X-SSMP-Signature": signature, "X-SSMP-Mac": SsmpCrypto.mac(requestKey, resp, pq: false)],
+                Data(answer.utf8))
     }
 
     /// Paths requested since the request at [from].

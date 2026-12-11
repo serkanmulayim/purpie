@@ -28,6 +28,7 @@ class NotificationsApiTest {
     private val server = MockWebServer() // fake the server
     private val static = SsmpCrypto.newEcKey() // its pairing key: signs every answer
     private val device = SoftwareDeviceKeys() // this phone's keys
+    private val requestKey = SsmpCrypto.newKey() // this phone's request key at the fake server
     private val seen = mutableListOf<RecordedRequest>() // signed requests, in order
     private var enabled = true // the agent has notifications on
     private var topic: String? = null // this phone's topic at the fake the server (null = switch off)
@@ -51,7 +52,8 @@ class NotificationsApiTest {
 
     /** A paired client of the fake the server. */
     private fun api() = SsmpApi(server.url("/").toString().trimEnd('/'),
-        Keyring("d1", device, SsmpCrypto.publicBytes(static.public), mapOf("k1" to SsmpCrypto.newKey()), "k1"))
+        Keyring("d1", device, SsmpCrypto.publicBytes(static.public), mapOf("k1" to SsmpCrypto.newKey()), "k1",
+            requestKey = requestKey))
 
     /** An error answer in the server's form. */
     private fun error(code: Int, name: String, message: String) = code to """{"error":{"code":"$name","message":"$message"}}"""
@@ -63,7 +65,8 @@ class NotificationsApiTest {
         val body = request.body?.toByteArray() ?: ByteArray(0)
         val text = SsmpCrypto.requestString(request.method, request.url.encodedPath, h["X-SSMP-Time"] ?: "", nonce, body)
         val (code, out) = when {
-            h["X-SSMP-Device"] != "d1" || !SsmpCrypto.ecdsaOk(device.signPublic, text, h["X-SSMP-Signature"] ?: "") ->
+            h["X-SSMP-Device"] != "d1" || !SsmpCrypto.macOk(requestKey, text, h["X-SSMP-Mac"] ?: "", false) ||
+                !SsmpCrypto.ecdsaOk(device.signPublic, text, h["X-SSMP-Signature"] ?: "") ->
                 error(401, "bad_signature", "x")
             else -> {
                 seen += request
@@ -72,7 +75,9 @@ class NotificationsApiTest {
         }
         val signature = if (forge) "forged" else SsmpCrypto.b64e(java.security.Signature.getInstance("SHA256withECDSA")
             .apply { initSign(static.private); update(SsmpCrypto.responseString(nonce, code, out.toByteArray()).toByteArray()) }.sign())
-        return MockResponse.Builder().code(code).body(out).addHeader("X-SSMP-Signature", signature).build()
+        return MockResponse.Builder().code(code).body(out).addHeader("X-SSMP-Signature", signature)
+            .addHeader("X-SSMP-Mac", SsmpCrypto.mac(requestKey, SsmpCrypto.responseString(nonce, code, out.toByteArray()), false))
+            .build()
     }
 
     /** The notification routes as the server serves them. */

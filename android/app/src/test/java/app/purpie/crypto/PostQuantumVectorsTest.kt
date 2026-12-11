@@ -95,6 +95,8 @@ class PostQuantumVectorsTest {
         assertArrayEquals(hex(q.s("resp_key")), SsmpCrypto.pqPairRespKey(es, ee, ps, pe))
         assertArrayEquals(hex(q.s("req_key_passphrase")), SsmpCrypto.pqPairReqKey(es, ps, psk))
         assertArrayEquals(hex(q.s("resp_key_passphrase")), SsmpCrypto.pqPairRespKey(es, ee, ps, pe, psk))
+        assertArrayEquals(hex(q.s("request_key")), SsmpCrypto.pqRequestKey(es, ee, ps, pe))
+        assertArrayEquals(hex(q.s("request_key_passphrase")), SsmpCrypto.pqRequestKey(es, ee, ps, pe, psk))
         val reqAad = SsmpCrypto.pqPairReqAad(p.s("app_epk"), q.s("kem_ct"), q.s("kem_epk"))
         val respAad = SsmpCrypto.pqPairRespAad(p.s("app_epk"), p.s("server_epk"), q.s("kem_ct"), q.s("kem_epk"), q.s("server_kem_ct"), SsmpCrypto.PQ_CAPS)
         assertEquals(q.s("req_aad"), reqAad)
@@ -146,6 +148,12 @@ class PostQuantumVectorsTest {
         val serverDsa = b64(q.s("server_dsa_public"))
         assertTrue(PostQuantum.dsaOk(deviceDsa, reqText.toByteArray(), b64(s.s("request_signature_pq"))))
         assertTrue(PostQuantum.dsaOk(serverDsa, respText.toByteArray(), b64(s.s("response_signature_pq"))))
+        // The MAC of both strings under the pairing's request key (HMAC-SHA384 in post-quantum mode).
+        val requestKey = hex(q.s("request_key"))
+        assertEquals(s.s("request_mac"), SsmpCrypto.mac(requestKey, reqText, true))
+        assertEquals(s.s("response_mac"), SsmpCrypto.mac(requestKey, respText, true))
+        assertFalse(SsmpCrypto.macOk(requestKey, reqText, s.s("request_mac"), false))
+        assertFalse(SsmpCrypto.macOk(requestKey, respText, s.s("request_mac"), true))
         // Another text, the other key, or the P-256 mode's string: not valid.
         assertFalse(PostQuantum.dsaOk(serverDsa, (respText + "x").toByteArray(), b64(s.s("response_signature_pq"))))
         assertFalse(PostQuantum.dsaOk(deviceDsa, respText.toByteArray(), b64(s.s("response_signature_pq"))))

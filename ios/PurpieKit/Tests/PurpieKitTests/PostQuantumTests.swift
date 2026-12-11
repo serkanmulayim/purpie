@@ -83,6 +83,8 @@ struct PostQuantumVectorsTests {
         #expect(SsmpCrypto.pqPairRespKey(es, ee, ps, pe) == hex(q.s("resp_key")))
         #expect(SsmpCrypto.pqPairReqKey(es, ps, psk) == hex(q.s("req_key_passphrase")))
         #expect(SsmpCrypto.pqPairRespKey(es, ee, ps, pe, psk) == hex(q.s("resp_key_passphrase")))
+        #expect(SsmpCrypto.pqRequestKey(es, ee, ps, pe) == hex(q.s("request_key")))
+        #expect(SsmpCrypto.pqRequestKey(es, ee, ps, pe, psk) == hex(q.s("request_key_passphrase")))
         let reqAad = SsmpCrypto.pqPairReqAad(p.s("app_epk"), q.s("kem_ct"), q.s("kem_epk"))
         let respAad = SsmpCrypto.pqPairRespAad(p.s("app_epk"), p.s("server_epk"), q.s("kem_ct"), q.s("kem_epk"),
                                                 q.s("server_kem_ct"), caps: q["caps"]?.array?.compactMap(\.string) ?? [])
@@ -138,6 +140,12 @@ struct PostQuantumVectorsTests {
         let reqSig = try b64(s.s("request_signature_pq")), respSig = try b64(s.s("response_signature_pq"))
         #expect(PostQuantum.dsaOk(deviceDsa, Data(reqText.utf8), reqSig))
         #expect(PostQuantum.dsaOk(serverDsa, Data(respText.utf8), respSig))
+        // The MAC of both strings under the pairing's request key (HMAC-SHA384 in post-quantum mode).
+        let requestKey = hex(q.s("request_key"))
+        #expect(SsmpCrypto.mac(requestKey, reqText, pq: true) == s.s("request_mac"))
+        #expect(SsmpCrypto.mac(requestKey, respText, pq: true) == s.s("response_mac"))
+        #expect(!SsmpCrypto.macOk(requestKey, reqText, s.s("request_mac"), pq: false))
+        #expect(!SsmpCrypto.macOk(requestKey, respText, s.s("request_mac"), pq: true))
         // Another text, the other key, or the P-256 mode's string: not valid.
         #expect(!PostQuantum.dsaOk(serverDsa, Data((respText + "x").utf8), respSig))
         #expect(!PostQuantum.dsaOk(deviceDsa, Data(respText.utf8), respSig))
@@ -161,7 +169,8 @@ final class FakePqServer: Transport, @unchecked Sendable {
     var headers: [[String: String]] = [] // request headers, in order
     var device: JSON? // the paired device's public keys, from the pairing box
     var servedKem: Data? // when set: /v1/pq-keys serves this ML-KEM key (someone on the path)
-    var dropSignature: String? // when set: answers leave out this signature header
+    var dropSignature: String? // when set: answers leave out this signature header (or X-SSMP-Mac)
+    var requestKey = Data() // the device's request key, from pairing
     var answerCaps: [String]? // when set: the pairing answer is bound to this list instead of the one sent
     var keysWithoutPq = false // /v1/keys answers as for a P-256 device (a downgrade)
 
@@ -234,6 +243,7 @@ final class FakePqServer: Transport, @unchecked Sendable {
             let listed = inner["caps"]?.array?.compactMap(\.string) ?? []
             if SsmpCrypto.pqCaps.allSatisfy(listed.contains) { return error(403, "pq_expected") }
             device = inner
+            requestKey = SsmpCrypto.requestKey(es, ee)
             let payload = try wrappedKeys(pq: false).with("device_id", "d1")
             let sealed = try SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, ee), payload.data,
                                               aad: SsmpCrypto.pairRespAad(epk, serverEpk))
@@ -245,6 +255,7 @@ final class FakePqServer: Transport, @unchecked Sendable {
                                                        aad: SsmpCrypto.pqPairReqAad(epk, kemCt, kemEpk)))
         let made = try PostQuantum.encapsulate(try SsmpCrypto.b64d(kemEpk))
         let serverKemCt = SsmpCrypto.b64e(made.ciphertext)
+        requestKey = SsmpCrypto.pqRequestKey(es, ee, ps, made.secret)
         let payload = try wrappedKeys(pq: true).with("device_id", "d1")
         let sealed = try SsmpCrypto.seal(SsmpCrypto.pqPairRespKey(es, ee, ps, made.secret), payload.data,
                                           aad: SsmpCrypto.pqPairRespAad(
@@ -264,6 +275,10 @@ final class FakePqServer: Transport, @unchecked Sendable {
         let body = request.httpBody ?? Data()
         let text = pq ? SsmpCrypto.pqRequestString(request.httpMethod!, target, h("X-SSMP-Time"), h("X-SSMP-Nonce"), body)
             : SsmpCrypto.requestString(request.httpMethod!, target, h("X-SSMP-Time"), h("X-SSMP-Nonce"), body)
+        // As the server: the MAC under the request key from pairing is checked before the signatures.
+        if !SsmpCrypto.macOk(requestKey, text, h("X-SSMP-Mac"), pq: pq) {
+            return error(401, h("X-SSMP-Mac").isEmpty ? "mac_required" : "bad_mac")
+        }
         var ok = SsmpCrypto.ecdsaOk(try SsmpCrypto.b64d(d.s("sign_key")), text, h("X-SSMP-Signature"))
         if pq {
             let dsaKey = try SsmpCrypto.b64d(d.s("dsa_key"))
@@ -290,6 +305,7 @@ final class FakePqServer: Transport, @unchecked Sendable {
         if pq, dropSignature != "X-SSMP-Signature-PQ" {
             signed["X-SSMP-Signature-PQ"] = SsmpCrypto.b64e(try PostQuantum.dsaSign(seed: dsaSeed, Data(out.utf8)))
         }
+        if dropSignature != "X-SSMP-Mac" { signed["X-SSMP-Mac"] = SsmpCrypto.mac(requestKey, out, pq: pq) }
         return (code, signed, Data(answer.utf8))
     }
 }
@@ -389,10 +405,11 @@ struct PostQuantumApiTests {
         let paired = try await SsmpApi(base, http: server).pair(try server.pairingText(), deviceName: "iPhone",
                                                                 device: try SoftwareDeviceKeys.postQuantum(), caps: SsmpCrypto.pqCaps)
         let api = SsmpApi(base, keyring: paired.keyring, http: server)
-        for header in ["X-SSMP-Signature-PQ", "X-SSMP-Signature"] {
+        for header in ["X-SSMP-Signature-PQ", "X-SSMP-Signature", "X-SSMP-Mac"] {
             server.dropSignature = header
             let refused = await #expect(throws: NetError.self) { _ = try await api.profiles() }
-            #expect(refused?.message.contains("both signatures") == true)
+            // The MAC (HMAC-SHA384 under the post-quantum request key) is needed next to both signatures.
+            #expect(refused?.message.contains(header == "X-SSMP-Mac" ? "MAC" : "both signatures") == true)
             // Health too: a post-quantum pairing never accepts an unsigned health answer.
             await #expect(throws: NetError.self) { _ = try await api.health() }
         }

@@ -23,6 +23,9 @@ public final class Keyring: @unchecked Sendable {
     public let serverKey: Data // the server's pairing public key from the QR; signs every answer
     public let serverDsa: Data? // post-quantum pairing: the server's ML-DSA-87 public key (also signs every answer)
     public let perProfile: Bool // the server's kind, known from the pairing answer: true = keys per profile
+    // The request key from pairing: the key of the MAC of every call and answer. Empty in a pairing saved before
+    // request keys: the server refuses its calls, and the device pairs again.
+    public let requestKey: Data
     private let lock = NSLock() // guards sets (sync loops run concurrently)
     // Slot → key set. A server with one set uses the slot `one`; a server with keys per profile uses the profile id,
     // so one profile's keys are never found for another.
@@ -31,7 +34,9 @@ public final class Keyring: @unchecked Sendable {
     /// A keyring from its parts: `keks` and `current` of a server with one key set, or `profiles` (profile id → its
     /// keys) of a server with keys per profile.
     public init(deviceId: String, device: DeviceKeys, serverKey: Data, keks: [String: Data], current: String,
-                serverDsa: Data? = nil, perProfile: Bool = false, profiles: [String: KeySet] = [:]) {
+                serverDsa: Data? = nil, perProfile: Bool = false, profiles: [String: KeySet] = [:],
+                requestKey: Data = Data()) {
+        self.requestKey = requestKey
         self.serverDsa = serverDsa
         self.deviceId = deviceId
         self.device = device
@@ -107,6 +112,7 @@ public final class Keyring: @unchecked Sendable {
             ("serverKey", .string(SsmpCrypto.b64e(serverKey))), ("keks", kekPairs(only)),
             ("current", .string(only?.current ?? ""))]
         if let serverDsa { pairs.append(("serverDsa", .string(SsmpCrypto.b64e(serverDsa)))) }
+        if !requestKey.isEmpty { pairs.append(("requestKey", .string(SsmpCrypto.b64e(requestKey)))) }
         if perProfile {
             pairs.append(("perProfile", .bool(true)))
             pairs.append(("profiles", .object(all.keys.sorted().map {
@@ -120,11 +126,11 @@ public final class Keyring: @unchecked Sendable {
     /// post-quantum pairing. A box with "keys" is from a server with one key set and its keys are taken; a box without
     /// them is from a server with keys per profile, whose keys are fetched per profile later.
     public static func fromPairing(_ answer: JSON, device: DeviceKeys, serverKey: Data,
-                                   serverDsa: Data? = nil) throws -> Keyring {
+                                   serverDsa: Data? = nil, requestKey: Data = Data()) throws -> Keyring {
         guard let id = answer["device_id"]?.string else { throw CryptoError("no device id") }
         let perProfile = answer["keys"] == nil
         let ring = Keyring(deviceId: id, device: device, serverKey: serverKey, keks: [:], current: "",
-                           serverDsa: serverDsa, perProfile: perProfile)
+                           serverDsa: serverDsa, perProfile: perProfile, requestKey: requestKey)
         if !perProfile { try ring.take(answer) }
         return ring
     }
@@ -154,7 +160,9 @@ public final class Keyring: @unchecked Sendable {
         let serverDsa = j["serverDsa"]?.string.flatMap { try? SsmpCrypto.b64d($0) }
         // A post-quantum pairing must come back whole: this device's two extra keys and the server's ML-DSA key.
         guard (serverDsa != nil) == device.pq else { return nil }
+        // Absent in a pairing saved before request keys.
+        let requestKey = j["requestKey"]?.string.flatMap { try? SsmpCrypto.b64d($0) } ?? Data()
         return Keyring(deviceId: deviceId, device: device, serverKey: serverKey, keks: keks, current: current,
-                       serverDsa: serverDsa, perProfile: perProfile, profiles: profiles)
+                       serverDsa: serverDsa, perProfile: perProfile, profiles: profiles, requestKey: requestKey)
     }
 }

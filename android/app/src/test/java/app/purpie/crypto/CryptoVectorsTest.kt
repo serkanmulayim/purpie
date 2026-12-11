@@ -96,6 +96,14 @@ class CryptoVectorsTest {
         assertTrue(SsmpCrypto.ecdsaOk(SsmpCrypto.b64d(s.s("sign_public")), req, s.s("request_signature")))
         val resp = SsmpCrypto.responseString(s.s("nonce"), s.s("status").toInt(), s.s("response_body").toByteArray())
         assertEquals(s.s("response_string"), resp)
+        // The MAC of both strings under the pairing's request key (HMAC-SHA256 in P-256 mode).
+        val requestKey = hex(v["pairing"]!!.jsonObject.s("request_key"))
+        assertEquals(s.s("request_mac"), SsmpCrypto.mac(requestKey, req, false))
+        assertEquals(s.s("response_mac"), SsmpCrypto.mac(requestKey, resp, false))
+        assertTrue(SsmpCrypto.macOk(requestKey, resp, s.s("response_mac"), false))
+        assertTrue(!SsmpCrypto.macOk(requestKey, resp, s.s("request_mac"), false)) // a request's is not its answer's
+        assertTrue(!SsmpCrypto.macOk(ByteArray(32), req, s.s("request_mac"), false))
+        assertTrue(!SsmpCrypto.macOk(requestKey, req, s.s("request_mac"), true)) // not the HMAC-SHA384 form
         val server = SsmpCrypto.b64d(s.s("server_public"))
         assertTrue(SsmpCrypto.ecdsaOk(server, resp, s.s("response_signature")))
         assertFalse(SsmpCrypto.ecdsaOk(server, SsmpCrypto.responseString(s.s("nonce"), 500,
@@ -126,6 +134,7 @@ class CryptoVectorsTest {
         assertArrayEquals(hex(p.s("ee")), ee)
         assertArrayEquals(hex(p.s("req_key")), SsmpCrypto.pairReqKey(es))
         assertArrayEquals(hex(p.s("resp_key")), SsmpCrypto.pairRespKey(es, ee))
+        assertArrayEquals(hex(p.s("request_key")), SsmpCrypto.requestKey(es, ee))
         // The request box as the server expects it (same code, name, device keys and IV).
         val device = SoftwareDeviceKeys(agreeKey = pair(p.s("agree_private")), signKey = pair(p.s("sign_private")))
         val hs = SsmpCrypto.Handshake(text, appKeys)
@@ -168,6 +177,7 @@ class CryptoVectorsTest {
         assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), "1001", t.s("nonce"), ByteArray(0)))
         assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), "/v1/health", t.s("time"), t.s("nonce"), ByteArray(0)))
         assertTrue(token != SsmpCrypto.requestToken(psk, t.s("method"), t.s("path"), t.s("time"), t.s("nonce"), "{}".toByteArray()))
+        assertArrayEquals(hex(pp.s("request_key")), SsmpCrypto.requestKey(hex(p.s("es")), hex(p.s("ee")), psk))
         assertArrayEquals(psk, SsmpCrypto.passphraseKey(pp.s("normalized"), text.salt!!))
         val es = hex(p.s("es"))
         val ee = hex(p.s("ee"))

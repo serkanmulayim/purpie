@@ -87,6 +87,15 @@ struct CryptoVectorsTests {
                                      s.s("response_signature")))
         let mine = SoftwareDeviceKeys()
         #expect(SsmpCrypto.ecdsaOk(mine.signPublic, req, SsmpCrypto.b64e(try mine.sign(Data(req.utf8)))))
+        // The MAC of both strings under the pairing's request key (HMAC-SHA256 in P-256 mode).
+        let requestKey = hex(v["pairing"]!.s("request_key"))
+        #expect(SsmpCrypto.mac(requestKey, req, pq: false) == s.s("request_mac"))
+        #expect(SsmpCrypto.mac(requestKey, resp, pq: false) == s.s("response_mac"))
+        #expect(SsmpCrypto.macOk(requestKey, resp, s.s("response_mac"), pq: false))
+        #expect(!SsmpCrypto.macOk(requestKey, resp, s.s("request_mac"), pq: false)) // a request's is not its answer's
+        #expect(!SsmpCrypto.macOk(Data(count: 32), req, s.s("request_mac"), pq: false))
+        #expect(!SsmpCrypto.macOk(requestKey, req, s.s("request_mac"), pq: true)) // not the HMAC-SHA384 form
+        #expect(!SsmpCrypto.macOk(requestKey, req, "", pq: false))
     }
 
     /// The handshake with fixed keys derives the same secrets and boxes as the server; KEKs unlock with the agreement key.
@@ -154,6 +163,8 @@ struct CryptoVectorsTests {
         let ee = hex(p.s("ee"))
         #expect(SsmpCrypto.pairReqKey(es, psk) == hex(pp.s("req_key")))
         #expect(SsmpCrypto.pairRespKey(es, ee, psk) == hex(pp.s("resp_key")))
+        #expect(SsmpCrypto.requestKey(es, ee, psk) == hex(pp.s("request_key")))
+        #expect(SsmpCrypto.requestKey(es, ee) == hex(p.s("request_key")))
         let app = try agreeKey(p.s("app_private"))
         let hs = try SsmpCrypto.Handshake(text, eph: app, psk: psk)
         let inner = try SsmpCrypto.unseal(SsmpCrypto.pairReqKey(es, psk), try SsmpCrypto.b64d(pp.s("req_box")),

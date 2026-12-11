@@ -312,6 +312,31 @@ public enum SsmpCrypto {
         return b64e(Data(HMAC<SHA384>.authenticationCode(for: text, using: SymmetricKey(data: tokenKey(psk)))))
     }
 
+    /// The request key of a P-256 pairing: every secret of the pairing, the passphrase key last. It is the key of
+    /// the MAC of every call and of every answer, and uses no public-key algorithm after pairing.
+    public static func requestKey(_ es: Data, _ ee: Data, _ psk: Data = Data()) -> Data {
+        hkdf(es + ee + psk, info: "request-key")
+    }
+
+    /// The request key of a post-quantum pairing: all four secrets and the passphrase key.
+    public static func pqRequestKey(_ es: Data, _ ee: Data, _ ps: Data, _ pe: Data, _ psk: Data = Data()) -> Data {
+        pqHkdf(es + ee + ps + pe + psk, info: "request-key")
+    }
+
+    /// MAC of a request or response string, base64url: HMAC-SHA384 for a post-quantum pairing, else HMAC-SHA256.
+    public static func mac(_ key: Data, _ text: String, pq: Bool) -> String {
+        let k = SymmetricKey(data: key)
+        return pq ? b64e(Data(HMAC<SHA384>.authenticationCode(for: Data(text.utf8), using: k)))
+            : b64e(Data(HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: k)))
+    }
+
+    /// True when [given] is the MAC of [text] under [key] (compared in constant time).
+    public static func macOk(_ key: Data, _ text: String, _ given: String, pq: Bool) -> Bool {
+        let (a, b) = (Array(mac(key, text, pq: pq).utf8), Array(given.utf8))
+        guard a.count == b.count else { return false }
+        return zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
     /// Key of the pairing request (only the server's static key can derive it too); [psk]: passphrase key or empty.
     public static func pairReqKey(_ es: Data, _ psk: Data = Data()) -> Data { hkdf(es + psk, info: "pair-req") }
 
@@ -466,19 +491,25 @@ public enum SsmpCrypto {
         }
 
         /// Open the response: its JSON content {device_id, current, epk, keys} (post-quantum: also {pq: {ct}}).
-        public func finish(_ response: JSON) throws -> JSON {
+        public func finish(_ response: JSON) throws -> JSON { try open(response).content }
+
+        /// Open the response and derive the request key of this pairing (the key of the MAC of every later call
+        /// and answer). Both come from the same secrets, so they are made in one step.
+        public func open(_ response: JSON) throws -> (content: JSON, requestKey: Data) {
             guard let serverEpk = response["epk"]?.string else { throw CryptoError("no server key") }
             let ee = try ecdh(eph, try loadPublic(try b64d(serverEpk)))
             let box = try b64d(response["box"]?.string ?? "")
             guard pq else {
-                return try JSON.parse(try unseal(pairRespKey(es, ee, psk), box, aad: pairRespAad(epk, serverEpk)))
+                let content = try JSON.parse(try unseal(pairRespKey(es, ee, psk), box, aad: pairRespAad(epk, serverEpk)))
+                return (content, requestKey(es, ee, psk))
             }
             // An answer without the ML-KEM part is refused: a post-quantum pairing is never finished with P-256.
             guard #available(iOS 26.0, macOS 26.0, *), let serverKemCt = response["pq"]?["ct"]?.string
             else { throw CryptoError("no ML-KEM answer") }
             let pe = try PostQuantum.decapsulate(seed: kemSeed, try b64d(serverKemCt))
-            return try JSON.parse(try unseal(pqPairRespKey(es, ee, ps, pe, psk), box,
-                                             aad: pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, caps: caps)))
+            let content = try JSON.parse(try unseal(pqPairRespKey(es, ee, ps, pe, psk), box,
+                aad: pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, caps: caps)))
+            return (content, pqRequestKey(es, ee, ps, pe, psk))
         }
     }
 }

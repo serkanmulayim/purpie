@@ -70,7 +70,8 @@ from outside an app store until that protection is turned off. The phone reaches
 | "This Hermes accepts only phones with post-quantum cryptography (PQC)" | This Hermes refuses phones below Android 17 or iOS 26 (and older app versions): its setup setting [ECC-only phones](https://github.com/serkanmulayim/sealish/blob/main/docs/chapters/setup.md#ecc-only-phones) is "no" |
 | "This Sealish's post-quantum keys do not match the pairing code" | Something else answers at that address: check the address and show a new QR. Nothing was sent |
 | "This phone supports post-quantum pairing, but the pairing code it used had no post-quantum part" | The code lost its end on the way (e.g. cut off when pasted): show a new QR |
-| "The answer was not signed by your Sealish" | Something else answers at that address, or the Sealish was reset: check the address, or pair again |
+| "The answer was not signed by your Sealish" | Something else answers at that address, or the Sealish was reset: check the address, or pair again. A pairing made before request MACs gets it too: pair again |
+| "The answer did not carry your agent's MAC" | The answer is signed but has no MAC under this pairing's request key: check the address, or pair again |
 | "🔒 This message could not be decrypted" | Changed on the way, or an unknown key: pair again if it repeats |
 | Grey dot | Hermes not reachable; the reason is shown on Home |
 
@@ -119,7 +120,7 @@ of the app" starts the app's screen and logic again in the same process. The cam
 checked on a real phone.
 
 The unit tests cover the crypto against Sealish's shared test vectors (`shared/test-vectors/ssmp-vectors.json`) in both
-[pairing modes](#7-post-quantum-pairing), signed requests and responses, the passphrase token of one request, certificate pinning, the certificate check of the HTTPS proxy route, addresses, sync
+[pairing modes](#7-post-quantum-pairing), signed requests and responses with their request MAC, the passphrase token of one request, certificate pinning, the certificate check of the HTTPS proxy route, addresses, sync
 and statistics. No automated test pairs through a real HTTPS proxy: that needs a public host name (e.g. a
 Cloudflare Tunnel) and is checked by hand. The vectors also list what must be refused (changed, cut or mixed-up blobs, envelopes, files and pairing
 texts); Sealish and both apps run that same list. Key delivery, key rotation, pairing again and saving the keys are
@@ -246,7 +247,7 @@ Settings, under the agent, says where each key is (StrongBox chip, trusted envir
 
 Refusals are covered by the automated tests (Sealish's suite and both apps' unit tests): a request of a
 post-quantum device with one signature, a response with one signature, a P-256 pairing from a phone that lists
-the post-quantum capabilities, a pairing request changed on the path, an answer made for another capability
+the post-quantum capabilities, a request or a response without its MAC, a pairing request changed on the path, an answer made for another capability
 list, and downloaded keys that do not match the code.
 
 [← Docs index](../index.md)

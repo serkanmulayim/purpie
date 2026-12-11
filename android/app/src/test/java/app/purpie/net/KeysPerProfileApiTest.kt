@@ -35,6 +35,7 @@ class KeysPerProfileApiTest {
     )
     private var agreePublic = ByteArray(0) // the phone's key-agreement key, from pairing
     private var signPublic = ByteArray(0) // the phone's signing key, from pairing
+    private var requestKey = ByteArray(0) // the paired phone's request key: the key of the MAC of calls and answers
     private val seen = mutableListOf<RecordedRequest>() // requests, in order
     private var foreignIn: String? = null // this profile's sync delivers a message sealed with profile home's key
     private var keysEventIn: String? = null // this profile's sync carries a "keys" event and names no current KEK
@@ -70,7 +71,9 @@ class KeysPerProfileApiTest {
         signPublic = SsmpCrypto.b64d(inner["sign_key"]!!.jsonPrimitive.content)
         val eph = SsmpCrypto.newEcKey()
         val serverEpk = SsmpCrypto.b64e(SsmpCrypto.publicBytes(eph.public))
-        val box = SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, SsmpCrypto.ecdh(eph.private, app)),
+        val ee = SsmpCrypto.ecdh(eph.private, app)
+        requestKey = SsmpCrypto.requestKey(es, ee)
+        val box = SsmpCrypto.seal(SsmpCrypto.pairRespKey(es, ee),
             """{"device_id":"d1"}""".toByteArray(), SsmpCrypto.pairRespAad(epk, serverEpk))
         return MockResponse.Builder().code(200)
             .body(buildJsonObject { put("epk", serverEpk); put("box", SsmpCrypto.b64e(box)) }.toString()).build()
@@ -138,7 +141,8 @@ class KeysPerProfileApiTest {
         val target = path + (request.url.encodedQuery?.let { "?$it" } ?: "")
         val body = request.body?.toByteArray() ?: ByteArray(0)
         val text = SsmpCrypto.requestString(request.method, target, h["X-SSMP-Time"] ?: "", nonce, body)
-        if (h["X-SSMP-Device"] != "d1" || !SsmpCrypto.ecdsaOk(signPublic, text, h["X-SSMP-Signature"] ?: "")) {
+        if (h["X-SSMP-Device"] != "d1" || !SsmpCrypto.macOk(requestKey, text, h["X-SSMP-Mac"] ?: "", false) ||
+            !SsmpCrypto.ecdsaOk(signPublic, text, h["X-SSMP-Signature"] ?: "")) {
             return MockResponse.Builder().code(401).body("""{"error":{"code":"bad_signature","message":"x"}}""").build()
         }
         val parts = path.removePrefix("/v1/p/").split("/")
@@ -162,7 +166,9 @@ class KeysPerProfileApiTest {
         }
         val signature = SsmpCrypto.b64e(java.security.Signature.getInstance("SHA256withECDSA")
             .apply { initSign(static.private); update(SsmpCrypto.responseString(nonce, code, answer.toByteArray()).toByteArray()) }.sign())
-        return MockResponse.Builder().code(code).body(answer).addHeader("X-SSMP-Signature", signature).build()
+        return MockResponse.Builder().code(code).body(answer).addHeader("X-SSMP-Signature", signature)
+            .addHeader("X-SSMP-Mac", SsmpCrypto.mac(requestKey, SsmpCrypto.responseString(nonce, code, answer.toByteArray()), false))
+            .build()
     }
 
     /** Pair with the fake server. */

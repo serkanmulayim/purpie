@@ -21,6 +21,9 @@ class Keyring(
     val serverDsa: ByteArray? = null, // post-quantum pairing: the server's ML-DSA-87 public key (also signs every answer)
     val perProfile: Boolean = false, // the server's kind, known from the pairing answer: true = keys per profile
     profiles: Map<String, KeySet> = emptyMap(), // profile id → its keys, of a server with keys per profile
+    // The request key from pairing: the key of the MAC of every call and answer. Empty in a pairing saved before
+    // request keys: the server refuses its calls, and the phone pairs again.
+    val requestKey: ByteArray = ByteArray(0),
 ) {
     /** One set of KEKs: the server's only one, or one profile's. */
     class KeySet(
@@ -96,7 +99,7 @@ class Keyring(
         serverDsa?.let(SsmpCrypto::b64e), device.kemSeed?.let(SsmpCrypto::b64e),
         device.dsaSeed?.let(SsmpCrypto::b64e), perProfile,
         if (perProfile) sets.mapValues { (_, set) -> StoredSet(set.keks.mapValues { SsmpCrypto.b64e(it.value) }, set.current) }
-        else emptyMap()))
+        else emptyMap(), SsmpCrypto.b64e(requestKey)))
 
     /** Stored form of one profile's keys (keys base64url). */
     @Serializable
@@ -119,6 +122,7 @@ class Keyring(
         // Absent in a pairing saved before servers with keys per profile existed: that is a server with one key set.
         val perProfile: Boolean = false, // the server's kind
         val profiles: Map<String, StoredSet> = emptyMap(), // profile id → its keys (a server with keys per profile)
+        val requestKey: String = "", // the request key from pairing; absent in a pairing saved before request keys
     )
 
     companion object {
@@ -129,11 +133,12 @@ class Keyring(
          * post-quantum pairing. A box with "keys" is from a server with one key set and its keys are taken; a box
          * without them is from a server with keys per profile, whose keys are fetched per profile later.
          */
-        fun fromPairing(answer: JsonObject, device: DeviceKeys, serverKey: ByteArray, serverDsa: ByteArray? = null): Keyring {
+        fun fromPairing(answer: JsonObject, device: DeviceKeys, serverKey: ByteArray, serverDsa: ByteArray? = null,
+                        requestKey: ByteArray = ByteArray(0)): Keyring {
             val id = (answer["device_id"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?: throw CryptoException("pairing answer without device_id")
             val perProfile = "keys" !in answer
-            return Keyring(id, device, serverKey, emptyMap(), "", serverDsa, perProfile)
+            return Keyring(id, device, serverKey, emptyMap(), "", serverDsa, perProfile, requestKey = requestKey)
                 .also { if (!perProfile) it.take(answer) }
         }
 
@@ -149,7 +154,8 @@ class Keyring(
             if ((s.serverDsa != null) != device.pq) return null
             Keyring(s.deviceId, device, SsmpCrypto.b64d(s.serverKey), s.keks.mapValues { SsmpCrypto.b64d(it.value) },
                 s.current, s.serverDsa?.let(SsmpCrypto::b64d), s.perProfile,
-                s.profiles.mapValues { (_, set) -> KeySet(set.keks.mapValues { SsmpCrypto.b64d(it.value) }, set.current) })
+                s.profiles.mapValues { (_, set) -> KeySet(set.keks.mapValues { SsmpCrypto.b64d(it.value) }, set.current) },
+                SsmpCrypto.b64d(s.requestKey))
         }.getOrNull()
     }
 }

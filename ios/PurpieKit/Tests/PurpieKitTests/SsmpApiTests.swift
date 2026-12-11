@@ -12,6 +12,8 @@ final class FakeServer: Transport, @unchecked Sendable {
     var seen: [URLRequest] = [] // requests, in order
     var skewSeconds: Int64 = 0 // the fake server's clock minus the real one
     var forgeNext = false // answer the next signed call without a valid signature
+    var requestKey = Data() // the device's request key, from pairing
+    var macMode = "" // "drop": answers carry no MAC; "forge": a MAC under another key; else the right one
     var oldServer = false // answer health unsigned even when it comes signed (someone who is not this agent)
     var refusal: String? // answer every signed call with a signed 401 that has this error object
     var queued: [String] = [] // when set: plain answers to health checks, in order (no pairing)
@@ -61,7 +63,9 @@ final class FakeServer: Transport, @unchecked Sendable {
         signPublic = try SsmpCrypto.b64d(inner.s("sign_key"))
         let eph = P256.KeyAgreement.PrivateKey()
         let serverEpk = SsmpCrypto.b64e(eph.publicKey.x963Representation)
-        let respKey = SsmpCrypto.pairRespKey(es, try SsmpCrypto.ecdh(eph, app))
+        let ee = try SsmpCrypto.ecdh(eph, app)
+        let respKey = SsmpCrypto.pairRespKey(es, ee)
+        requestKey = SsmpCrypto.requestKey(es, ee)
         let payload = try wrappedKeys().with("device_id", "d1")
         let box = try SsmpCrypto.seal(respKey, payload.data, aad: SsmpCrypto.pairRespAad(epk, serverEpk))
         return (200, [:], obj(("epk", .string(serverEpk)), ("box", .string(SsmpCrypto.b64e(box)))).data)
@@ -110,6 +114,13 @@ final class FakeServer: Transport, @unchecked Sendable {
         let comps = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
         let target = comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?\($0)" } ?? "")
         let text = SsmpCrypto.requestString(request.httpMethod!, target, h("X-SSMP-Time"), h("X-SSMP-Nonce"), request.httpBody ?? Data())
+        // As the server: the MAC under the request key from pairing is checked before the signature.
+        if h("X-SSMP-Mac").isEmpty {
+            return (401, [:], Data(#"{"error":{"code":"mac_required","message":"x"}}"#.utf8))
+        }
+        if !SsmpCrypto.macOk(requestKey, text, h("X-SSMP-Mac"), pq: false) {
+            return (401, [:], Data(#"{"error":{"code":"bad_mac","message":"x"}}"#.utf8))
+        }
         if h("X-SSMP-Device") != "d1" || !SsmpCrypto.ecdsaOk(signPublic, text, h("X-SSMP-Signature")) {
             return (401, [:], Data(#"{"error":{"code":"bad_signature","message":"x"}}"#.utf8))
         }
@@ -148,15 +159,20 @@ final class FakeServer: Transport, @unchecked Sendable {
         default: (code, answer) = (404, #"{"error":{"code":"not_found","message":"x"}}"#)
         }
         let signature: String
+        let resp = SsmpCrypto.responseString(h("X-SSMP-Nonce"), code, Data(answer.utf8))
         if forgeNext {
             forgeNext = false
             signature = "forged"
         } else {
             let signer = try P256.Signing.PrivateKey(rawRepresentation: staticKey.rawRepresentation)
-            let resp = SsmpCrypto.responseString(h("X-SSMP-Nonce"), code, Data(answer.utf8))
             signature = SsmpCrypto.b64e(try signer.signature(for: Data(resp.utf8)).derRepresentation)
         }
-        return (code, ["X-SSMP-Signature": signature], Data(answer.utf8))
+        var signed = ["X-SSMP-Signature": signature]
+        if macMode != "drop" {
+            let key = macMode == "forge" ? Data(repeating: 7, count: 32) : requestKey
+            signed["X-SSMP-Mac"] = SsmpCrypto.mac(key, resp, pq: false)
+        }
+        return (code, signed, Data(answer.utf8))
     }
 }
 
@@ -418,6 +434,39 @@ struct SsmpApiTests {
         // make it, e.g. to show "online" or a protocol notice of their choice.
         server.oldServer = true
         await #expect(throws: NetError.self) { try await api.health() }
+    }
+
+    /// Every signed call carries the MAC under the pairing's request key, and an answer needs it next to the
+    /// signature: none, or one under another key, is refused. The key is kept with the saved pairing.
+    @Test func callsCarryTheMacAndAnswersNeedIt() async throws {
+        let server = FakeServer()
+        let device = SoftwareDeviceKeys()
+        let paired = try await SsmpApi(base, http: server).pair(server.pairingText(), deviceName: "iPad", device: device)
+        #expect(paired.keyring.requestKey == server.requestKey && server.requestKey.count == 32)
+        let api = SsmpApi(base, keyring: paired.keyring, http: server)
+        #expect(try await api.profiles().first?.name == "Home")
+        #expect(server.seen.last?.value(forHTTPHeaderField: "X-SSMP-Mac")?.isEmpty == false)
+        for mode in ["drop", "forge"] {
+            server.macMode = mode
+            let refused = await #expect(throws: NetError.self) { _ = try await api.profiles() }
+            #expect(refused?.message.contains("MAC") == true)
+            await #expect(throws: NetError.self) { _ = try await api.health() }
+        }
+        server.macMode = ""
+        // Read back from storage, the pairing still has its request key.
+        let loaded = try #require(Keyring.fromJSON(paired.keyring.toJSON(), keysFor: { _ in device }))
+        #expect(loaded.requestKey == server.requestKey)
+        #expect(try await SsmpApi(base, keyring: loaded, http: server).profiles().first?.name == "Home")
+        // A pairing saved before request keys has none: the server refuses its calls (the device pairs again).
+        let saved = try JSON.parse(Data(paired.keyring.toJSON().utf8))
+        guard case .object(let pairs) = saved else { Issue.record("the saved pairing is an object"); return }
+        let old = try #require(Keyring.fromJSON(JSON.object(pairs.filter { $0.0 != "requestKey" }).text, keysFor: { _ in device }))
+        #expect(old.requestKey.isEmpty)
+        await #expect(throws: NetError.self) { _ = try await SsmpApi(base, keyring: old, http: server).profiles() }
+        // Someone with this device's signing key but another request key gets no answer either.
+        let forger = Keyring(deviceId: paired.keyring.deviceId, device: device, serverKey: paired.keyring.serverKey,
+                             keks: [:], current: "", requestKey: Data(repeating: 1, count: 32))
+        await #expect(throws: NetError.self) { _ = try await SsmpApi(base, keyring: forger, http: server).profiles() }
     }
 
     /// A wrong code gives the server's message; a bare 401 gets a plain explanation.

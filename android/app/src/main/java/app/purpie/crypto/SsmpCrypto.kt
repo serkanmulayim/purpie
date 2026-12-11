@@ -340,9 +340,29 @@ object SsmpCrypto {
     /** HMAC of [text] under [key]. */
     private fun hmac(algorithm: String, key: ByteArray, text: String): ByteArray {
         val mac = Mac.getInstance(algorithm)
-        mac.init(SecretKeySpec(key, algorithm))
+        // An empty key (a pairing saved before request keys) is not accepted by SecretKeySpec: one zero byte gives
+        // the same HMAC, since HMAC pads a short key with zeros.
+        mac.init(SecretKeySpec(if (key.isEmpty()) ByteArray(1) else key, algorithm))
         return mac.doFinal(text.toByteArray())
     }
+
+    /**
+     * The request key of a P-256 pairing: every secret of the pairing, the passphrase key last. It is the key of
+     * the MAC of every call and of every answer, and uses no public-key algorithm after pairing.
+     */
+    fun requestKey(es: ByteArray, ee: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + ee + psk, "request-key")
+
+    /** The request key of a post-quantum pairing: all four secrets and the passphrase key. */
+    fun pqRequestKey(es: ByteArray, ee: ByteArray, ps: ByteArray, pe: ByteArray, psk: ByteArray = ByteArray(0)) =
+        pqHkdf(es + ee + ps + pe + psk, "request-key")
+
+    /** MAC of a request or response string, base64url: HMAC-SHA384 for a post-quantum pairing ([pq]), else HMAC-SHA256. */
+    fun mac(key: ByteArray, text: String, pq: Boolean): String =
+        b64e(hmac(if (pq) "HmacSHA384" else "HmacSHA256", key, text))
+
+    /** True when [given] is the MAC of [text] under [key] (compared in constant time). */
+    fun macOk(key: ByteArray, text: String, given: String, pq: Boolean): Boolean =
+        java.security.MessageDigest.isEqual(mac(key, text, pq).toByteArray(), given.toByteArray())
 
     /** Key of the pairing request (only the server's static key can derive it too); [psk]: the passphrase key or empty. */
     fun pairReqKey(es: ByteArray, psk: ByteArray = ByteArray(0)) = hkdf(es + psk, "pair-req")
@@ -439,6 +459,8 @@ object SsmpCrypto {
         private val kemCt = sealed?.let { b64e(it.second) } ?: "" // sent in the request
         private val kemEpk = kemSeed?.let { b64e(PostQuantum.kemPublic(it)) } ?: "" // sent in the request
         private var caps: List<String> = emptyList() // the capability list sent in the request
+        var requestKey: ByteArray = ByteArray(0) // set by [finish]: the key of the MAC of every later call and answer
+            private set
 
         /**
          * Request body {epk, box} (post-quantum: also {pq: {ct, epk}}): the code, this phone's name, its public keys
@@ -477,8 +499,10 @@ object SsmpCrypto {
                 val serverKemCt = (response["pq"] as? JsonObject)?.get("ct")?.jsonPrimitive?.content
                     ?: throw CryptoException("no ML-KEM answer")
                 val pe = PostQuantum.decapsulate(kemSeed!!, b64d(serverKemCt))
-                pqPairRespKey(es, ee, sealed!!.first, pe, psk) to pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, caps)
+                requestKey = pqRequestKey(es, ee, sealed!!.first, pe, psk)
+                pqPairRespKey(es, ee, sealed.first, pe, psk) to pqPairRespAad(epk, serverEpk, kemCt, kemEpk, serverKemCt, caps)
             } else {
+                requestKey = requestKey(es, ee, psk)
                 pairRespKey(es, ee, psk) to pairRespAad(epk, serverEpk)
             }
             return json.parseToJsonElement(String(unseal(key, box, aad))) as JsonObject

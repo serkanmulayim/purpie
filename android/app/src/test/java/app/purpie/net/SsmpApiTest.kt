@@ -32,6 +32,8 @@ class SsmpApiTest {
     private val keks = linkedMapOf("k1" to SsmpCrypto.newKey()) // the fake server's KEKs
     private var agreePublic = ByteArray(0) // the phone's key-agreement key, from pairing
     private var signPublic = ByteArray(0) // the phone's signing key, from pairing
+    private var requestKey = ByteArray(0) // the paired phone's request key: the key of the MAC of calls and answers
+    private var dropMac = false // answer signed calls without the MAC (someone who has only the signature keys)
     private val seen = mutableListOf<RecordedRequest>() // requests, in order
     private var skewSeconds = 0L // the fake server's clock minus the real one
     private var forgeNext = false // answer the next signed call without a valid signature (a forged answer)
@@ -97,7 +99,9 @@ class SsmpApiTest {
         signPublic = SsmpCrypto.b64d(inner["sign_key"]!!.jsonPrimitive.content)
         val eph = SsmpCrypto.newEcKey()
         val serverEpk = SsmpCrypto.b64e(SsmpCrypto.publicBytes(eph.public))
-        val respKey = SsmpCrypto.pairRespKey(es, SsmpCrypto.ecdh(eph.private, app))
+        val ee = SsmpCrypto.ecdh(eph.private, app)
+        requestKey = SsmpCrypto.requestKey(es, ee)
+        val respKey = SsmpCrypto.pairRespKey(es, ee)
         val payload = JsonObject(wrappedKeys() + buildJsonObject { put("device_id", "d1") })
         val box = SsmpCrypto.seal(respKey, payload.toString().toByteArray(), SsmpCrypto.pairRespAad(epk, serverEpk))
         return ok(buildJsonObject { put("epk", serverEpk); put("box", SsmpCrypto.b64e(box)) }.toString())
@@ -160,6 +164,10 @@ class SsmpApiTest {
         val target = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
         val body = request.body?.toByteArray() ?: ByteArray(0)
         val text = SsmpCrypto.requestString(request.method, target, h["X-SSMP-Time"] ?: "", nonce, body)
+        // As the server: the MAC under the request key first, then the signature; a refusal of either is not signed.
+        if (!SsmpCrypto.macOk(requestKey, text, h["X-SSMP-Mac"] ?: "", false)) {
+            return MockResponse.Builder().code(401).body("""{"error":{"code":"bad_mac","message":"x"}}""").build()
+        }
         if (h["X-SSMP-Device"] != "d1" || !SsmpCrypto.ecdsaOk(signPublic, text, h["X-SSMP-Signature"] ?: "")) {
             return MockResponse.Builder().code(401).body("""{"error":{"code":"bad_signature","message":"x"}}""").build()
         }
@@ -196,7 +204,12 @@ class SsmpApiTest {
         }
         val signature = if (forgeNext) "forged".also { forgeNext = false }
         else serverSign(SsmpCrypto.responseString(nonce, code, answer.toByteArray()))
-        return MockResponse.Builder().code(code).body(answer).addHeader("X-SSMP-Signature", signature).build()
+        val builder = MockResponse.Builder().code(code).body(answer).addHeader("X-SSMP-Signature", signature)
+        if (!dropMac) {
+            builder.addHeader("X-SSMP-Mac", SsmpCrypto.mac(requestKey,
+                SsmpCrypto.responseString(nonce, code, answer.toByteArray()), false))
+        }
+        return builder.build()
     }
 
     /** Route the fake server's requests. */
@@ -528,5 +541,42 @@ class SsmpApiTest {
         server.enqueue(ok("""{"server":"ssmp","version":"0.1.0","protocol":{"min":1,"max":1}}"""))
         assertEquals(Compat.OK, SsmpApi(base(), null).health().second)
         assertEquals("1", server.takeRequest().let { server.takeRequest() }.let { server.takeRequest() }.headers["X-SSMP-Protocol"])
+    }
+
+    /** Every signed call carries the MAC under the pairing's request key, and an answer without it is refused. */
+    @Test
+    fun callsCarryTheMacAndAnswersNeedIt() = runTest {
+        serve()
+        val text = SsmpCrypto.PairingText("", "ABCD-EFGH", SsmpCrypto.publicBytes(static.public), ByteArray(32))
+        val paired = SsmpApi(base(), null).pair(text, "Pixel", SoftwareDeviceKeys())
+        assertEquals(32, paired.keyring.requestKey.size)
+        assertTrue(paired.keyring.requestKey.contentEquals(requestKey)) // both sides derived the same key
+        val api = SsmpApi(base(), paired.keyring)
+        api.profiles()
+        val h = seen.last().headers
+        val signed = SsmpCrypto.requestString("GET", "/v1/profiles", h["X-SSMP-Time"]!!, h["X-SSMP-Nonce"]!!, ByteArray(0))
+        assertEquals(SsmpCrypto.mac(requestKey, signed, false), h["X-SSMP-Mac"])
+        // A second call has another nonce, so another MAC.
+        api.profiles()
+        assertTrue(seen.last().headers["X-SSMP-Mac"] != h["X-SSMP-Mac"])
+        // An answer with a valid signature but no MAC: refused, like an unsigned one.
+        dropMac = true
+        val refused = runCatching { api.profiles() }.exceptionOrNull()
+        assertTrue(refused is java.io.IOException && refused.message!!.contains("MAC"))
+        dropMac = false
+        // The request key survives saving and loading; a pairing saved before request keys loads with an empty one,
+        // and the server refuses its calls.
+        val device = paired.keyring.device
+        val loaded = Keyring.fromJson(paired.keyring.toJson()) { _, _, _ -> device }!!
+        assertTrue(loaded.requestKey.contentEquals(requestKey))
+        SsmpApi(base(), loaded).profiles()
+        val old = Keyring.fromJson(paired.keyring.toJson().replace(Regex(""","requestKey":"[^"]*""""), "")) { _, _, _ -> device }!!
+        assertEquals(0, old.requestKey.size)
+        val error = runCatching { SsmpApi(base(), old).profiles() }.exceptionOrNull()
+        assertTrue(error is java.io.IOException)
+        // Someone with this phone's signing key but another request key gets no answer either.
+        val forger = Keyring(paired.keyring.deviceId, device, paired.keyring.serverKey, emptyMap(), "",
+            requestKey = ByteArray(32) { 1 })
+        assertTrue(runCatching { SsmpApi(base(), forger).profiles() }.exceptionOrNull() is java.io.IOException)
     }
 }

@@ -162,6 +162,8 @@ public final class SsmpApi: Sendable {
             req.setValue(time, forHTTPHeaderField: "X-SSMP-Time")
             req.setValue(nonce, forHTTPHeaderField: "X-SSMP-Nonce")
             req.setValue(SsmpCrypto.b64e(try ring.device.sign(Data(text.utf8))), forHTTPHeaderField: "X-SSMP-Signature")
+            // The MAC under the request key from pairing: it holds when the signature algorithms are broken.
+            req.setValue(SsmpCrypto.mac(ring.requestKey, text, pq: ring.pq), forHTTPHeaderField: "X-SSMP-Mac")
             if ring.pq {
                 req.setValue(SsmpCrypto.b64e(try ring.device.signPq(Data(text.utf8))),
                              forHTTPHeaderField: "X-SSMP-Signature-PQ")
@@ -183,6 +185,12 @@ public final class SsmpApi: Sendable {
             guard SsmpCrypto.ecdsaOk(ring.serverKey, SsmpCrypto.responseString(nonce, code, out), signature) else {
                 throw NetError("The answer was not signed by your agent (HTTP \(code)). Check the address.")
             }
+        }
+        // Signatures alone are not enough: the answer must also carry the MAC under this pairing's request key.
+        let answered = ring.pq ? SsmpCrypto.pqResponseString(nonce, code, out) : SsmpCrypto.responseString(nonce, code, out)
+        let answerMac = headers.first { $0.key.lowercased() == "x-ssmp-mac" }?.value ?? ""
+        guard SsmpCrypto.macOk(ring.requestKey, answered, answerMac, pq: ring.pq) else {
+            throw NetError("The answer did not carry your agent's MAC for this device (HTTP \(code)). Check the address.")
         }
         if code == 401, retry, let serverTime = (try? JSON.parse(out))?["server_time"]?.int {
             await ClockOffsets.shared.set(baseUrl, serverTime - Int64(Date().timeIntervalSince1970))
@@ -236,8 +244,9 @@ public final class SsmpApi: Sendable {
         let hs = try SsmpCrypto.Handshake(pairing, psk: psk, pq: pq, caps: caps)
         let answer = try await callJSON("POST", "/v1/pair", body: try hs.request(deviceName: deviceName, device: device))
         do {
-            let ring = try Keyring.fromPairing(try hs.finish(answer), device: device, serverKey: pairing.serverKey,
-                                               serverDsa: pq?.dsa)
+            let opened = try hs.open(answer) // the box's content and the request key
+            let ring = try Keyring.fromPairing(opened.content, device: device, serverKey: pairing.serverKey,
+                                               serverDsa: pq?.dsa, requestKey: opened.requestKey)
             return PairResult(deviceId: ring.deviceId, keyring: ring)
         } catch {
             throw NetError("This server's answer could not be verified. Is the address right?")

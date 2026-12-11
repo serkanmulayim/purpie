@@ -217,6 +217,8 @@ class SsmpApi(
                 else SsmpCrypto.requestString(method, target, time, nonce, bytes)
             builder.header("X-SSMP-Device", ring.deviceId).header("X-SSMP-Time", time).header("X-SSMP-Nonce", nonce)
                 .header("X-SSMP-Signature", SsmpCrypto.b64e(ring.device.sign(text.toByteArray())))
+                // The MAC under the request key from pairing: it holds when the signature algorithms are broken.
+                .header("X-SSMP-Mac", SsmpCrypto.mac(ring.requestKey, text, ring.pq))
             if (ring.pq) builder.header("X-SSMP-Signature-PQ", SsmpCrypto.b64e(ring.device.signPq(text.toByteArray())))
         }
         http.newCall(builder.build()).execute().use { resp ->
@@ -237,6 +239,13 @@ class SsmpApi(
                 if (!SsmpCrypto.ecdsaOk(ring.serverKey, SsmpCrypto.responseString(nonce, resp.code, out), signature)) {
                     throw IOException("The answer was not signed by your agent (HTTP ${resp.code}). Check the address.")
                 }
+            }
+            // Signatures alone are not enough: the answer must also carry the MAC under this pairing's request key.
+            val answered = if (ring.pq) SsmpCrypto.pqResponseString(nonce, resp.code, out)
+                else SsmpCrypto.responseString(nonce, resp.code, out)
+            if (!SsmpCrypto.macOk(ring.requestKey, answered, resp.header("X-SSMP-Mac") ?: "", ring.pq)) {
+                throw IOException("The answer did not carry your agent's MAC for this phone (HTTP ${resp.code}). " +
+                    "Check the address.")
             }
             if (resp.code == 401 && retry) {
                 val serverTime = runCatching {
@@ -299,7 +308,8 @@ class SsmpApi(
         val req = hs.request(deviceName, device, caps = caps).toString().toRequestBody(jsonType)
         val answer = json.parseToJsonElement(call("POST", "/v1/pair", req)).jsonObject
         val ring = try {
-            Keyring.fromPairing(hs.finish(answer), device, pairing.serverKey, pq?.dsa)
+            val opened = hs.finish(answer) // also derives the request key
+            Keyring.fromPairing(opened, device, pairing.serverKey, pq?.dsa, hs.requestKey)
         } catch (e: CryptoException) {
             throw java.io.IOException("This server's answer could not be verified. Is the address right?")
         }
